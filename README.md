@@ -18,11 +18,11 @@ XbotDeployer 是一款用于在不同账号间打包、迁移和部署影刀（S
 - **应用打包与规范化导出**：将本地应用打包为标准的 Zip 备份格式，强制采用标准正斜杠路径分隔符，支持选择编译为 Python 字节码 (.pyc) 以保护源代码。
 - **跨账号云端部署**：通过 OAuth 认证与云存储接口，直接将本地应用同步推送至指定的接收方账号云端空间。
 - **常用联系人管理**：内置本地 SQLite 存储，支持持久化保存接收方账号密码，且数据独立存储在应用数据漫游目录（%APPDATA%），保持程序运行目录整洁。
-- **界面与交互体验**：基于 WPF UI 构建现代化 Fluent 界面，支持系统深浅色主题自适应、无抖动流畅交互及实时高对比度终端日志输出。
+- **界面与交互体验**：基于 WPF UI 构建现代化 Fluent 界面，支持系统深浅色主题自适应、克制动效（跟随系统“显示动画”设置）、无抖动流畅交互及实时高对比度终端日志输出（分级着色、计数、复制）。
 
 ## 构建与发布
 
-环境要求：.NET 10 SDK。
+环境要求：.NET 10 SDK（WPF-UI 4.3.0，Microsoft.Data.Sqlite 11.0.1）。
 
 构建项目：
 
@@ -39,7 +39,7 @@ dotnet publish .\XbotDeployer\XbotDeployer.csproj -c Release -r win-x64 --self-c
 发布 Windows x64 独立自包含版本（无需预装 .NET 运行时）：
 
 ```powershell
-dotnet publish .\XbotDeployer\XbotDeployer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\publish\selfcontained
+dotnet publish .\XbotDeployer\XbotDeployer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\publish\selfcontained
 ```
 
 ## 使用说明

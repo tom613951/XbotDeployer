@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Microsoft.Win32;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
@@ -17,6 +18,15 @@ namespace XbotDeployer;
 
 public partial class MainWindow : FluentWindow
 {
+    private static readonly SolidColorBrush LogErrorBrush = CreateFrozenBrush(255, 99, 99);
+    private static readonly SolidColorBrush LogSuccessBrush = CreateFrozenBrush(92, 209, 96);
+    private static readonly SolidColorBrush LogWarnBrush = CreateFrozenBrush(240, 180, 60);
+    private static readonly SolidColorBrush LogInfoBrush = CreateFrozenBrush(90, 170, 255);
+    private static readonly SolidColorBrush LogTextBrush = CreateFrozenBrush(212, 212, 212);
+    private static readonly SolidColorBrush LogTimestampBrush = CreateFrozenBrush(148, 148, 148);
+
+    private const int MaxLogEntries = 500;
+
     private readonly ContactsDb _contactsDb;
     private readonly ShadowBotDeployer _deployer;
 
@@ -30,6 +40,7 @@ public partial class MainWindow : FluentWindow
     private bool _suppressUserChange;
     private bool _isUpdatingSelection;
     private int _scanVersion;
+    private int _copyFeedbackVersion;
     private string? _currentUserDir;
 
     public MainWindow()
@@ -52,8 +63,17 @@ public partial class MainWindow : FluentWindow
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        RtfLog.Document.Blocks.Clear();
+        LblLogCount.Text = "0 条";
+        UiMotion.FadeIn(MainContent, UiMotion.NormalMs, 8);
         _ = LoadUsersAndApps();
         LoadContacts();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        UnbindAppEvents(_allApps);
+        base.OnClosed(e);
     }
 
     // ---------------------------------------------------------------- scanning
@@ -73,6 +93,7 @@ public partial class MainWindow : FluentWindow
             if (_users.Count == 0)
             {
                 CmbUsers.SelectedIndex = -1;
+                UnbindAppEvents(_allApps);
                 _allApps = [];
                 _currentUserDir = null;
                 _suppressUserChange = false;
@@ -146,6 +167,7 @@ public partial class MainWindow : FluentWindow
 
             FilterApps();
             UpdateSelectedUserLabel(apps.Count);
+            UiMotion.FadeIn(GridApps, UiMotion.NormalMs);
             AppendLog($"已扫描到 {apps.Count} 个本地应用");
         }
         catch (Exception ex)
@@ -255,7 +277,10 @@ public partial class MainWindow : FluentWindow
     private void UpdateSummary()
     {
         var selected = _allApps.Count(a => a.IsSelected);
-        LblAppSummary.Text = $"共 {_allApps.Count} 个应用（显示 {_filteredApps.Count} 个，已勾选 {selected} 个）";
+        var summary = $"共 {_allApps.Count} 个应用（显示 {_filteredApps.Count} 个，已勾选 {selected} 个）";
+        if (LblAppSummary.Text == summary) return;
+        LblAppSummary.Text = summary;
+        UiMotion.Pulse(LblAppSummary);
     }
 
     private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e)
@@ -265,6 +290,12 @@ public partial class MainWindow : FluentWindow
 
     private async void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
+        if (_isMigrating)
+        {
+            Dialogs.Warn("当前任务正在进行中，请稍候。");
+            return;
+        }
+
         AppendLog("[INFO] 正在刷新影刀账号与本地应用列表...");
         var currentDir = (CmbUsers.SelectedItem as ShadowBotUser)?.UserDir;
         await LoadUsersAndApps(currentDir);
@@ -272,9 +303,25 @@ public partial class MainWindow : FluentWindow
 
     private void SetBusy(bool busy)
     {
-        GridApps.IsEnabled = !busy;
-        BtnMigrate.IsEnabled = !busy;
-        CmbUsers.IsEnabled = !busy;
+        var enabled = !busy;
+        GridApps.IsEnabled = enabled;
+        BtnMigrate.IsEnabled = enabled;
+        CmbUsers.IsEnabled = enabled;
+        BtnRefresh.IsEnabled = enabled;
+        BtnCleanCache.IsEnabled = enabled;
+        BtnSelectAll.IsEnabled = enabled;
+        BtnInvertSelection.IsEnabled = enabled;
+        BtnPublishSelected.IsEnabled = enabled;
+        BtnExportZip.IsEnabled = enabled;
+        BtnManageContacts.IsEnabled = enabled;
+        TxtSearch.IsEnabled = enabled;
+        CmbContacts.IsEnabled = enabled;
+        TxtTargetUser.IsEnabled = enabled;
+        TxtTargetPassword.IsEnabled = enabled;
+        ChkRememberContact.IsEnabled = enabled;
+        ChkAutoPublish.IsEnabled = enabled;
+        ChkAddSuffix.IsEnabled = enabled;
+        ChkEncryptPython.IsEnabled = enabled;
     }
 
     // -------------------------------------------------------------- selection
@@ -413,7 +460,7 @@ public partial class MainWindow : FluentWindow
     {
         if (_isMigrating)
         {
-            Dialogs.Warn("迁移任务正在进行中，无法重命名应用。");
+            Dialogs.Warn("当前任务正在进行中，请稍候。");
             return;
         }
 
@@ -450,7 +497,7 @@ public partial class MainWindow : FluentWindow
     {
         if (_isMigrating)
         {
-            Dialogs.Warn("迁移任务正在进行中，无法发版应用。");
+            Dialogs.Warn("当前任务正在进行中，请稍候。");
             return;
         }
 
@@ -493,7 +540,7 @@ public partial class MainWindow : FluentWindow
     {
         if (_isMigrating)
         {
-            Dialogs.Warn("迁移任务正在进行中，无法删除应用。");
+            Dialogs.Warn("当前任务正在进行中，请稍候。");
             return;
         }
 
@@ -535,6 +582,12 @@ public partial class MainWindow : FluentWindow
 
     private async void BtnExportZip_Click(object sender, RoutedEventArgs e)
     {
+        if (_isMigrating)
+        {
+            Dialogs.Warn("当前任务正在进行中，请稍候。");
+            return;
+        }
+
         var selectedApps = GetSelectedApps();
         if (selectedApps.Count == 0)
         {
@@ -548,62 +601,72 @@ public partial class MainWindow : FluentWindow
         var exportDir = dialog.FolderName;
         var encryptPy = ChkEncryptPython.IsChecked == true;
 
-        AppendLog($"开始导出 {selectedApps.Count} 个应用至: {exportDir}");
-
-        var success = 0;
-        await Task.Run(() =>
+        _isMigrating = true;
+        SetBusy(true);
+        try
         {
-            var invalidChars = Path.GetInvalidFileNameChars();
-            foreach (var app in selectedApps)
+            AppendLog($"开始导出 {selectedApps.Count} 个应用至: {exportDir}");
+
+            var success = 0;
+            await Task.Run(() =>
             {
-                try
+                var invalidChars = Path.GetInvalidFileNameChars();
+                foreach (var app in selectedApps)
                 {
-                    Dispatcher.BeginInvoke(() => AppendLog($"[INFO] 正在打包: {app.Name} ({app.Uuid})..."));
-
-                    var cleanName = new string(app.Name.Where(c => !invalidChars.Contains(c)).ToArray()).Trim();
-                    if (string.IsNullOrEmpty(cleanName)) cleanName = "xbot_app";
-                    var shortUuid = app.Uuid.Length >= 8 ? app.Uuid[..8] : app.Uuid;
-                    var outName = $"{cleanName}_{shortUuid}.zip";
-                    var outPath = Path.Combine(exportDir, outName);
-
-                    var (zipPath, md5Val, _, jsonPath) = Packager.BuildAppPackage(
-                        robotDir: app.RobotDir,
-                        encryptPython: encryptPy
-                    );
-
-                    if (File.Exists(outPath)) File.Delete(outPath);
-                    File.Move(zipPath, outPath);
-
-                    // 清理伴生临时目录
                     try
                     {
-                        var tempDir = Path.GetDirectoryName(zipPath);
-                        if (!string.IsNullOrEmpty(tempDir) && Directory.Exists(tempDir))
+                        Dispatcher.BeginInvoke(() => AppendLog($"[INFO] 正在打包: {app.Name} ({app.Uuid})..."));
+
+                        var cleanName = new string(app.Name.Where(c => !invalidChars.Contains(c)).ToArray()).Trim();
+                        if (string.IsNullOrEmpty(cleanName)) cleanName = "xbot_app";
+                        var shortUuid = app.Uuid.Length >= 8 ? app.Uuid[..8] : app.Uuid;
+                        var outName = $"{cleanName}_{shortUuid}.zip";
+                        var outPath = Path.Combine(exportDir, outName);
+
+                        var (zipPath, md5Val, _, jsonPath) = Packager.BuildAppPackage(
+                            robotDir: app.RobotDir,
+                            encryptPython: encryptPy
+                        );
+
+                        if (File.Exists(outPath)) File.Delete(outPath);
+                        File.Move(zipPath, outPath);
+
+                        // 清理伴生临时目录
+                        try
                         {
-                            Directory.Delete(tempDir, true);
+                            var tempDir = Path.GetDirectoryName(zipPath);
+                            if (!string.IsNullOrEmpty(tempDir) && Directory.Exists(tempDir))
+                            {
+                                Directory.Delete(tempDir, true);
+                            }
                         }
+                        catch { }
+
+                        success++;
+                        Dispatcher.BeginInvoke(() => AppendLog($"[SUCCESS] 成功导出: {outName} (MD5: {md5Val})"));
                     }
-                    catch { }
-
-                    success++;
-                    Dispatcher.BeginInvoke(() => AppendLog($"[SUCCESS] 成功导出: {outName} (MD5: {md5Val})"));
+                    catch (Exception ex)
+                    {
+                        Dispatcher.BeginInvoke(() => AppendLog($"[ERROR] 导出 [{app.Name}] 失败: {ex.Message}"));
+                    }
                 }
-                catch (Exception ex)
-                {
-                    Dispatcher.BeginInvoke(() => AppendLog($"[ERROR] 导出 [{app.Name}] 失败: {ex.Message}"));
-                }
-            }
-        });
+            });
 
-        AppendLog($"[SUCCESS] 导出完成: 成功 {success}/{selectedApps.Count} 个。");
-        Dialogs.Info($"导出完成！成功导出 {success} 个应用包。", "完成");
+            AppendLog($"[SUCCESS] 导出完成: 成功 {success}/{selectedApps.Count} 个。");
+            Dialogs.Info($"导出完成！成功导出 {success} 个应用包。", "完成");
+        }
+        finally
+        {
+            _isMigrating = false;
+            SetBusy(false);
+        }
     }
 
     private async void BtnPublishSelected_Click(object sender, RoutedEventArgs e)
     {
         if (_isMigrating)
         {
-            Dialogs.Warn("迁移任务正在进行中，无法发版应用。");
+            Dialogs.Warn("当前任务正在进行中，请稍候。");
             return;
         }
 
@@ -623,35 +686,46 @@ public partial class MainWindow : FluentWindow
         }
 
         var logText = versionLog.Trim();
-        AppendLog($"[INFO] 开始对选中的 {selectedApps.Count} 个应用执行本地影刀网关批量发版...");
-
-        var successCount = 0;
-        var failCount = 0;
-
-        await Task.Run(() =>
+        _isMigrating = true;
+        SetBusy(true);
+        try
         {
-            for (int i = 0; i < selectedApps.Count; i++)
+            AppendLog($"[INFO] 开始对选中的 {selectedApps.Count} 个应用执行本地影刀网关批量发版...");
+
+            var successCount = 0;
+            var failCount = 0;
+
+            await Task.Run(() =>
             {
-                var app = selectedApps[i];
-                Dispatcher.BeginInvoke(() => AppendLog($"[{i + 1}/{selectedApps.Count}] 正在发版: {app.Name} (UUID: {app.Uuid})..."));
-
-                var (ok, msg) = Scanner.PublishAppGateway(app.Uuid, logText);
-                if (ok)
+                for (int i = 0; i < selectedApps.Count; i++)
                 {
-                    successCount++;
-                    Dispatcher.BeginInvoke(() => AppendLog($"[SUCCESS] 应用【{app.Name}】发版成功！"));
-                }
-                else
-                {
-                    failCount++;
-                    Dispatcher.BeginInvoke(() => AppendLog($"[ERROR] 应用【{app.Name}】发版失败: {msg}"));
-                }
-            }
-        });
+                    var app = selectedApps[i];
+                    var displayIndex = i + 1;
+                    Dispatcher.BeginInvoke(() => AppendLog($"[{displayIndex}/{selectedApps.Count}] 正在发版: {app.Name} (UUID: {app.Uuid})..."));
 
-        var summary = $"批量发版完成：共 {selectedApps.Count} 个，成功 {successCount} 个，失败 {failCount} 个";
-        AppendLog($"[INFO] {summary}");
-        Dialogs.Info(summary, "批量发版完成");
+                    var (ok, msg) = Scanner.PublishAppGateway(app.Uuid, logText);
+                    if (ok)
+                    {
+                        successCount++;
+                        Dispatcher.BeginInvoke(() => AppendLog($"[SUCCESS] 应用【{app.Name}】发版成功！"));
+                    }
+                    else
+                    {
+                        failCount++;
+                        Dispatcher.BeginInvoke(() => AppendLog($"[ERROR] 应用【{app.Name}】发版失败: {msg}"));
+                    }
+                }
+            });
+
+            var summary = $"批量发版完成：共 {selectedApps.Count} 个，成功 {successCount} 个，失败 {failCount} 个";
+            AppendLog($"[INFO] {summary}");
+            Dialogs.Info(summary, "批量发版完成");
+        }
+        finally
+        {
+            _isMigrating = false;
+            SetBusy(false);
+        }
 
         var userDir = (CmbUsers.SelectedItem as ShadowBotUser)?.UserDir ?? _currentUserDir;
         if (!string.IsNullOrEmpty(userDir))
@@ -782,6 +856,12 @@ public partial class MainWindow : FluentWindow
 
     private void BtnCleanCache_Click(object sender, RoutedEventArgs e)
     {
+        if (_isMigrating)
+        {
+            Dialogs.Warn("当前任务正在进行中，请稍候。");
+            return;
+        }
+
         try
         {
             var count = 0;
@@ -815,35 +895,99 @@ public partial class MainWindow : FluentWindow
     private void BtnClearLog_Click(object sender, RoutedEventArgs e)
     {
         RtfLog.Document.Blocks.Clear();
+        LblLogCount.Text = "0 条";
+    }
+
+    private void BtnCopyLog_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var text = new TextRange(RtfLog.Document.ContentStart, RtfLog.Document.ContentEnd).Text.TrimEnd();
+            if (!string.IsNullOrEmpty(text))
+            {
+                Clipboard.SetText(text);
+                _ = ShowCopyFeedbackAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[WARN] 复制日志失败: {ex.Message}");
+        }
+    }
+
+    private async Task ShowCopyFeedbackAsync()
+    {
+        var version = ++_copyFeedbackVersion;
+        BtnCopyLog.Content = "已复制";
+        await Task.Delay(1500);
+        if (version == _copyFeedbackVersion)
+        {
+            BtnCopyLog.Content = "复制";
+        }
     }
 
     private void AppendLog(string message)
     {
-        var brush = Brushes.LightGray;
-
-        if (message.Contains("[ERROR]"))
+        var level = "INFO";
+        var body = message;
+        if (message.StartsWith('['))
         {
-            brush = new SolidColorBrush(Color.FromRgb(255, 99, 99));
-        }
-        else if (message.Contains("[SUCCESS]"))
-        {
-            brush = new SolidColorBrush(Color.FromRgb(92, 209, 96));
-        }
-        else if (message.Contains("[WARN]"))
-        {
-            brush = new SolidColorBrush(Color.FromRgb(240, 180, 60));
-        }
-        else if (message.Contains("[INFO]"))
-        {
-            brush = new SolidColorBrush(Color.FromRgb(90, 170, 255));
+            var split = message.IndexOf(']');
+            if (split > 1 && split < 12)
+            {
+                var candidate = message[1..split];
+                if (candidate is "ERROR" or "SUCCESS" or "WARN" or "INFO")
+                {
+                    level = candidate;
+                    body = message[(split + 1)..].TrimStart();
+                }
+            }
         }
 
-        var paragraph = new Paragraph(new Run($"[{DateTime.Now:HH:mm:ss}] {message}") { Foreground = brush })
+        var color = level switch
         {
-            Margin = new Thickness(0, 1, 0, 1)
+            "ERROR" => LogErrorBrush.Color,
+            "SUCCESS" => LogSuccessBrush.Color,
+            "WARN" => LogWarnBrush.Color,
+            _ => LogInfoBrush.Color
         };
+        var lineBrush = SystemParameters.ClientAreaAnimation
+            ? new SolidColorBrush(color)
+            : level switch { "ERROR" => LogErrorBrush, "SUCCESS" => LogSuccessBrush, "WARN" => LogWarnBrush, _ => LogInfoBrush };
+        var paragraph = new Paragraph
+        {
+            Margin = new Thickness(0, 1, 0, 1),
+            Foreground = lineBrush
+        };
+        paragraph.Inlines.Add(new Run($"[{DateTime.Now:HH:mm:ss}] ") { Foreground = LogTimestampBrush });
+        paragraph.Inlines.Add(new Run($"[{level}] ") { FontWeight = FontWeights.SemiBold });
+        paragraph.Inlines.Add(new Run(body) { Foreground = LogTextBrush });
+
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            lineBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation
+            {
+                From = Color.FromArgb(0, color.R, color.G, color.B),
+                To = color,
+                Duration = TimeSpan.FromMilliseconds(160),
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            });
+        }
 
         RtfLog.Document.Blocks.Add(paragraph);
+        while (RtfLog.Document.Blocks.Count > MaxLogEntries)
+        {
+            RtfLog.Document.Blocks.Remove(RtfLog.Document.Blocks.FirstBlock);
+        }
+        LblLogCount.Text = $"{RtfLog.Document.Blocks.Count} 条";
         RtfLog.ScrollToEnd();
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
     }
 }

@@ -24,7 +24,7 @@
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
-        <Grid Grid.Row="1" Margin="16,8,16,16">
+        <Grid x:Name="MainContent" Grid.Row="1" Margin="16,8,16,16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -48,8 +48,8 @@
                 <ComboBox Grid.Column="1" x:Name="CmbUsers" SelectionChanged="CmbUsers_SelectionChanged"
                           DisplayMemberPath="DisplayLabel" Margin="0,0,12,0" />
                 
-                <ui:Button Grid.Column="2" Content="刷新列表" Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" Click="BtnRefresh_Click" Margin="0,0,8,0" />
-                <ui:Button Grid.Column="3" Content="清理缓存" Icon="{ui:SymbolIcon Symbol=Broom24}" Click="BtnCleanCache_Click" Margin="0,0,8,0" />
+                <ui:Button x:Name="BtnRefresh" Grid.Column="2" Content="刷新列表" Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" Click="BtnRefresh_Click" Margin="0,0,8,0" />
+                <ui:Button x:Name="BtnCleanCache" Grid.Column="3" Content="清理缓存" Icon="{ui:SymbolIcon Symbol=Broom24}" Click="BtnCleanCache_Click" Margin="0,0,8,0" />
 
                 <ui:TextBlock Grid.Column="5" x:Name="LblAppSummary" Text="共 0 个应用" VerticalAlignment="Center" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>
@@ -219,10 +219,10 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <ui:Button Grid.Column="0" Content="全选" Click="BtnSelectAll_Click" Margin="0,0,6,0" />
-                        <ui:Button Grid.Column="1" Content="反选" Click="BtnInvertSelection_Click" Margin="0,0,6,0" />
-                        <ui:Button Grid.Column="2" Content="发版选中" Icon="{ui:SymbolIcon Symbol=Send24}" Click="BtnPublishSelected_Click" Margin="8,0,0,0" ToolTip="在本地影刀中一键发版选中的应用" />
-                        <ui:Button Grid.Column="4" Content="导出选中应用为 Zip 备份" Icon="{ui:SymbolIcon Symbol=FolderZip24}" Click="BtnExportZip_Click" />
+                        <ui:Button x:Name="BtnSelectAll" Grid.Column="0" Content="全选" Click="BtnSelectAll_Click" Margin="0,0,6,0" />
+                        <ui:Button x:Name="BtnInvertSelection" Grid.Column="1" Content="反选" Click="BtnInvertSelection_Click" Margin="0,0,6,0" />
+                        <ui:Button x:Name="BtnPublishSelected" Grid.Column="2" Content="发版选中" Icon="{ui:SymbolIcon Symbol=Send24}" Click="BtnPublishSelected_Click" Margin="8,0,0,0" ToolTip="在本地影刀中一键发版选中的应用" />
+                        <ui:Button x:Name="BtnExportZip" Grid.Column="4" Content="导出选中应用为 Zip 备份" Icon="{ui:SymbolIcon Symbol=FolderZip24}" Click="BtnExportZip_Click" />
                     </Grid>
                 </Grid>
             </Border>
@@ -254,7 +254,7 @@
                             </Grid.ColumnDefinitions>
                             <ui:TextBlock Grid.Column="0" Text="常用联系人:" VerticalAlignment="Center" />
                             <ComboBox Grid.Column="1" x:Name="CmbContacts" SelectionChanged="CmbContacts_SelectionChanged" Margin="0,0,6,0" />
-                            <ui:Button Grid.Column="2" Content="管理" Click="BtnManageContacts_Click" />
+                            <ui:Button x:Name="BtnManageContacts" Grid.Column="2" Content="管理" Click="BtnManageContacts_Click" />
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -309,13 +309,20 @@
                         </Grid.RowDefinitions>
 
                         <Grid Grid.Row="0" Margin="0,0,0,6">
-                            <ui:TextBlock Text="迁移日志输出" Foreground="#A0A0A0" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <ui:Button Content="清空" HorizontalAlignment="Right" Padding="8,2" FontSize="11" Click="BtnClearLog_Click" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:TextBlock Text="迁移日志输出" Foreground="#A0A0A0" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <ui:TextBlock x:Name="LblLogCount" Text="0 条" Foreground="#A0A0A0" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <ui:Button x:Name="BtnCopyLog" Content="复制" Padding="8,2" FontSize="11" Click="BtnCopyLog_Click" Margin="0,0,4,0" ToolTip="复制全部日志" />
+                                <ui:Button x:Name="BtnClearLog" Content="清空" Padding="8,2" FontSize="11" Click="BtnClearLog_Click" ToolTip="清空日志" />
+                            </StackPanel>
                         </Grid>
 
                         <RichTextBox Grid.Row="1" x:Name="RtfLog" Background="Transparent" Foreground="#D4D4D4"
                                      BorderThickness="0" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
-                                     FontFamily="Consolas, Cascadia Code, Courier New" FontSize="12" />
+                                     FontFamily="Cascadia Mono, Consolas, Courier New" FontSize="12"
+                                     Padding="4,0" AutomationProperties.Name="迁移日志输出" AutomationProperties.LiveSetting="Polite" />
                     </Grid>
                 </Border>
             </Grid>
