@@ -433,9 +433,11 @@ public static class Scanner
         return null;
     }
 
-    public static List<ShadowBotUser> GetShadowBotUsers()
+    public static List<ShadowBotUser> GetShadowBotUsers(string? usersRootOverride = null, string? logDirOverride = null)
     {
-        var usersRoots = GetCandidateUsersRoots();
+        var usersRoots = string.IsNullOrEmpty(usersRootOverride)
+            ? GetCandidateUsersRoots()
+            : new List<string> { usersRootOverride };
         if (usersRoots.Count == 0) return [];
 
         var ignoredFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -445,10 +447,15 @@ public static class Scanner
 
         var users = new List<ShadowBotUser>();
         var seenUserDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var loginHistory = ReadLoginHistory(logDirOverride);
+        var currentAccount = string.IsNullOrEmpty(usersRootOverride) ? GetCurrentShadowBotAccount() : null;
 
         foreach (var usersRoot in usersRoots)
         {
             if (!Directory.Exists(usersRoot)) continue;
+
+            var accounts = ReadAccountInfos(usersRoot);
+            var profiles = new List<(string UserDir, string FolderName, HashSet<string> OwnerNames)>();
 
             foreach (var userDir in Directory.GetDirectories(usersRoot))
             {
@@ -461,9 +468,64 @@ public static class Scanner
                 var hasApps = Directory.Exists(Path.Combine(userDir, "apps"));
                 if (!hasDb && !hasApps) continue;
 
-                var displayName = GetUserDisplayName(userDir, usersRoot);
-                var appCount = ScanLocalApps(userDir).Count;
-                users.Add(new ShadowBotUser(folderName, displayName, userDir, appCount));
+                profiles.Add((userDir, folderName, ReadOwnerNames(userDir)));
+            }
+
+            // 账号与 Profile 的对应优先级：本地 API 当前账号 / 日志登录历史 -> ownerName 唯一匹配 -> 目录创建时间兜底。
+            // shortcut: 最后兜底假设 Account.xml 按首次登录顺序追加；仅在没有任何本地证据时可能错位。
+            var assignedAccounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var profile in profiles)
+            {
+                var match = -1;
+                if (loginHistory.TryGetValue(profile.FolderName, out var loginName))
+                {
+                    match = accounts.FindIndex(a =>
+                        string.Equals(a.Name, loginName, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(a.UserName, loginName, StringComparison.OrdinalIgnoreCase));
+                }
+                if (match < 0 && currentAccount is { } current &&
+                    string.Equals(current.UserId, profile.FolderName, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = accounts.FindIndex(a =>
+                        string.Equals(a.Name, current.UserName, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(a.UserName, current.UserName, StringComparison.OrdinalIgnoreCase));
+                }
+
+                for (var i = 0; match < 0 && i < accounts.Count; i++)
+                {
+                    if (!profile.OwnerNames.Contains(accounts[i].Name) &&
+                        !profile.OwnerNames.Contains(accounts[i].UserName)) continue;
+                    if (match >= 0)
+                    {
+                        match = -2; // 多个账号都出现在该 Profile，交给创建时间顺序判定
+                        break;
+                    }
+                    match = i;
+                }
+                if (match >= 0) assignedAccounts[profile.UserDir] = match;
+            }
+
+            var unusedAccounts = Enumerable.Range(0, accounts.Count)
+                .Where(i => !assignedAccounts.ContainsValue(i))
+                .ToList();
+            foreach (var profile in profiles
+                         .Where(p => !assignedAccounts.ContainsKey(p.UserDir))
+                         .OrderBy(p => Directory.GetCreationTimeUtc(p.UserDir)))
+            {
+                if (unusedAccounts.Count == 0) break;
+                assignedAccounts[profile.UserDir] = unusedAccounts[0];
+                unusedAccounts.RemoveAt(0);
+            }
+
+            foreach (var profile in profiles)
+            {
+                var displayName = assignedAccounts.TryGetValue(profile.UserDir, out var accountIndex)
+                    ? FormatAccountLabel(accounts[accountIndex])
+                    : profile.OwnerNames.FirstOrDefault() ?? profile.FolderName;
+                if (string.IsNullOrEmpty(displayName)) displayName = profile.FolderName;
+
+                var appCount = ScanLocalApps(profile.UserDir).Count;
+                users.Add(new ShadowBotUser(profile.FolderName, displayName, profile.UserDir, appCount));
             }
         }
 
@@ -475,92 +537,184 @@ public static class Scanner
         }).ToList();
     }
 
-    private static string GetUserDisplayName(string userDir, string usersRoot)
+    /// <summary>
+    /// 读取 users 根目录下 Account.xml 的账号信息（按 XML 中的顺序，即首次登录顺序）。
+    /// </summary>
+    private static List<(string Name, string UserName, string DisplayName, string EnterpriseName)> ReadAccountInfos(string usersRoot)
     {
-        var userId = Path.GetFileName(userDir);
-        string? ownerName = null;
-
-        // 1. user.db3
-        var dbPath = Path.Combine(userDir, "user.db3");
-        if (File.Exists(dbPath))
-        {
-            try
-            {
-                using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT ownerName FROM developmentsync_apps_v2 WHERE ownerName IS NOT NULL AND ownerName != '' LIMIT 1";
-                var res = cmd.ExecuteScalar();
-                if (res != null && res != DBNull.Value)
-                {
-                    ownerName = res.ToString();
-                }
-                if (string.IsNullOrEmpty(ownerName))
-                {
-                    cmd.CommandText = "SELECT ownerName FROM development_apps WHERE ownerName IS NOT NULL AND ownerName != '' LIMIT 1";
-                    var res2 = cmd.ExecuteScalar();
-                    if (res2 != null && res2 != DBNull.Value)
-                    {
-                        ownerName = res2.ToString();
-                    }
-                }
-            }
-            catch
-            {
-                // ignore
-            }
-        }
-
-        // 2. Account.xml
+        var accounts = new List<(string Name, string UserName, string DisplayName, string EnterpriseName)>();
         var accXml = Path.Combine(usersRoot, "Account.xml");
-        var accInfo = new Dictionary<string, (string Name, string Uname, string Dname, string Ent)>(StringComparer.OrdinalIgnoreCase);
-        if (File.Exists(accXml))
+        if (!File.Exists(accXml)) return accounts;
+
+        try
+        {
+            var doc = XDocument.Load(accXml);
+            foreach (var acc in doc.Descendants("AccountInfo"))
+            {
+                accounts.Add((
+                    acc.Element("Name")?.Value?.Trim() ?? "",
+                    acc.Element("UserName")?.Value?.Trim() ?? "",
+                    acc.Element("UserInfoDisplayName")?.Value?.Trim() ?? "",
+                    acc.Element("EnterpriseName")?.Value?.Trim() ?? ""));
+            }
+        }
+        catch
+        {
+            // Account.xml 损坏时退回 Profile 目录名，不影响应用扫描
+        }
+        return accounts;
+    }
+
+    /// <summary>
+    /// 读取 Profile 内所有应用记录的 ownerName，用于把本地目录关联到 Account.xml 中的账号。
+    /// </summary>
+    private static HashSet<string> ReadOwnerNames(string userDir)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dbPath = Path.Combine(userDir, "user.db3");
+        if (!File.Exists(dbPath)) return names;
+
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly");
+            conn.Open();
+            foreach (var table in new[] { "developmentsync_apps_v2", "development_apps" })
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"SELECT DISTINCT ownerName FROM {table} WHERE ownerName IS NOT NULL AND ownerName != ''";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (!reader.IsDBNull(0))
+                    {
+                        var name = reader.GetString(0).Trim();
+                        if (!string.IsNullOrEmpty(name)) names.Add(name);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 数据库被影刀占用时仍可按目录创建时间关联账号
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// 影刀本地网关注册的“当前登录账号”是 Profile 与账号最权威的对应关系；客户端未运行时返回 null。
+    /// </summary>
+    private static (string UserId, string UserName)? GetCurrentShadowBotAccount()
+    {
+        try
+        {
+            if (System.Diagnostics.Process.GetProcessesByName("ShadowBot.Shell").Length == 0 &&
+                System.Diagnostics.Process.GetProcessesByName("ShadowBot").Length == 0)
+            {
+                return null;
+            }
+        }
+        catch
+        {
+            return null;
+        }
+
+        for (var port = 42500; port <= 42505; port++)
         {
             try
             {
-                var doc = XDocument.Load(accXml);
-                foreach (var acc in doc.Descendants("AccountInfo"))
-                {
-                    var name = acc.Element("Name")?.Value?.Trim() ?? "";
-                    var uname = acc.Element("UserName")?.Value?.Trim() ?? "";
-                    var dname = acc.Element("UserInfoDisplayName")?.Value?.Trim() ?? "";
-                    var ent = acc.Element("EnterpriseName")?.Value?.Trim() ?? "";
+                using var client = new HttpClient { Timeout = TimeSpan.FromMilliseconds(400) };
+                var json = client.GetStringAsync($"http://127.0.0.1:{port}/api/v1/account/current").GetAwaiter().GetResult();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("Data", out var data) || data.ValueKind != JsonValueKind.Object) continue;
+                if (data.TryGetProperty("LoggedIn", out var loggedIn) && loggedIn.ValueKind == JsonValueKind.False) continue;
 
-                    var tuple = (name, uname, dname, ent);
-                    foreach (var key in new[] { name, uname, dname })
-                    {
-                        if (!string.IsNullOrEmpty(key))
-                        {
-                            accInfo[key] = tuple;
-                        }
-                    }
+                var userId = data.TryGetProperty("UserId", out var uid) ? uid.GetString() : null;
+                var userName = data.TryGetProperty("UserName", out var un) ? un.GetString() : null;
+                if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(userName))
+                {
+                    return (userId, userName);
                 }
             }
             catch
             {
-                // ignore
+                // 继续探测下一个端口
             }
         }
+        return null;
+    }
 
-        if (!string.IsNullOrEmpty(ownerName))
+    /// <summary>
+    /// 从影刀日志的 login success 记录中提取 Profile 目录 ID -> 登录账号的映射。
+    /// 日志可能被影刀占用或清理，读取失败时返回空映射，不影响后续 ownerName/创建时间匹配。
+    /// </summary>
+    private static Dictionary<string, string> ReadLoginHistory(string? logDirOverride = null)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var logDir = logDirOverride ?? Path.Combine(GetDefaultShadowBotDir(), "log");
+        if (!Directory.Exists(logDir)) return map;
+
+        string[] files;
+        try
         {
-            if (accInfo.TryGetValue(ownerName, out var info))
-            {
-                var bestName = !string.IsNullOrEmpty(info.Dname) ? info.Dname : (!string.IsNullOrEmpty(info.Uname) ? info.Uname : info.Name);
-                if (!string.IsNullOrEmpty(info.Ent))
-                {
-                    return $"{bestName} ({info.Ent})";
-                }
-                else if (!string.IsNullOrEmpty(info.Name) && info.Name != bestName)
-                {
-                    return $"{bestName} ({info.Name})";
-                }
-                return bestName;
-            }
-            return ownerName;
+            files = Directory.GetFiles(logDir, "*.log");
+        }
+        catch
+        {
+            return map;
         }
 
-        return userId;
+        foreach (var file in files.OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
+        {
+            string? username = null;
+            try
+            {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream);
+                while (reader.ReadLine() is { } line)
+                {
+                    const string loginMarker = "login success. username: ";
+                    var loginIndex = line.IndexOf(loginMarker, StringComparison.Ordinal);
+                    if (loginIndex >= 0)
+                    {
+                        var value = line[(loginIndex + loginMarker.Length)..];
+                        var comma = value.IndexOf(',');
+                        username = (comma >= 0 ? value[..comma] : value).Trim();
+                        continue;
+                    }
+
+                    if (string.IsNullOrEmpty(username)) continue;
+                    const string usersMarker = "\\users\\";
+                    var usersIndex = line.IndexOf(usersMarker, StringComparison.OrdinalIgnoreCase);
+                    if (usersIndex < 0) continue;
+                    var idStart = usersIndex + usersMarker.Length;
+                    var idEnd = line.IndexOf('\\', idStart);
+                    if (idEnd <= idStart) continue;
+                    var id = line[idStart..idEnd];
+                    if (id.Length >= 8 && (id.All(char.IsDigit) || Guid.TryParse(id, out _))) map[id] = username;
+                }
+            }
+            catch
+            {
+                // 忽略无法读取的日志文件
+            }
+        }
+        return map;
+    }
+
+    private static string FormatAccountLabel((string Name, string UserName, string DisplayName, string EnterpriseName) account)
+    {
+        var bestName = !string.IsNullOrEmpty(account.DisplayName) ? account.DisplayName
+            : (!string.IsNullOrEmpty(account.UserName) ? account.UserName : account.Name);
+        if (!string.IsNullOrEmpty(account.EnterpriseName))
+        {
+            return $"{bestName} ({account.EnterpriseName})";
+        }
+        if (!string.IsNullOrEmpty(account.Name) && account.Name != bestName)
+        {
+            return $"{bestName} ({account.Name})";
+        }
+        return bestName;
     }
 
     public static List<ShadowBotApp> ScanLocalApps(string? userDir = null)

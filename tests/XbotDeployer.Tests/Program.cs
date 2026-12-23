@@ -126,5 +126,136 @@ finally
     try { Directory.Delete(scanRoot, true); } catch { }
 }
 
+// --- Scanner.GetShadowBotUsers account labels --------------------------------
+var usersRoot = NewTempDir();
+try
+{
+    File.WriteAllText(Path.Combine(usersRoot, "Account.xml"),
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ArrayOfAccountInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+          <AccountInfo>
+            <Name>user-a@example.com</Name>
+            <UserName>user-a@example.com</UserName>
+            <UserInfoDisplayName>测试用户A</UserInfoDisplayName>
+            <EnterpriseName>示例企业A</EnterpriseName>
+          </AccountInfo>
+          <AccountInfo>
+            <Name>user-b@example.com</Name>
+            <UserName>user-b@example.com</UserName>
+            <UserInfoDisplayName>测试用户B</UserInfoDisplayName>
+            <EnterpriseName>示例企业B</EnterpriseName>
+          </AccountInfo>
+        </ArrayOfAccountInfo>
+        """);
+
+    void CreateUserDb(string userDir, params string[] ownerNames)
+    {
+        Directory.CreateDirectory(Path.Combine(userDir, "apps"));
+        using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(userDir, "user.db3")}");
+        conn.Open();
+        using (var create = conn.CreateCommand())
+        {
+            create.CommandText =
+                "CREATE TABLE developmentsync_apps_v2 (uuid TEXT, ownerName TEXT, isRecycleBin INTEGER DEFAULT 0);" +
+                "CREATE TABLE development_apps (uuid TEXT, ownerName TEXT);";
+            create.ExecuteNonQuery();
+        }
+        for (var i = 0; i < ownerNames.Length; i++)
+        {
+            using var insert = conn.CreateCommand();
+            insert.CommandText =
+                "INSERT INTO developmentsync_apps_v2(uuid, ownerName) VALUES (@uuid, @owner);" +
+                "INSERT INTO development_apps(uuid, ownerName) VALUES (@uuid, @owner);";
+            insert.Parameters.AddWithValue("@uuid", $"app-{i}");
+            insert.Parameters.AddWithValue("@owner", ownerNames[i]);
+            insert.ExecuteNonQuery();
+        }
+    }
+
+    // 第一条 ownerName 不在 Account.xml 中：旧逻辑会回退显示 legacy@example.com，新逻辑应取 user-a 的显示名。
+    var profileA = Path.Combine(usersRoot, "982934289361092608");
+    CreateUserDb(profileA, "legacy@example.com", "user-a@example.com");
+    var profileB = Path.Combine(usersRoot, "897404899203534848");
+    CreateUserDb(profileB, "user-b@example.com");
+
+    var users = Scanner.GetShadowBotUsers(usersRoot);
+    Check("Scanner.GetShadowBotUsers finds both profiles", users.Count == 2);
+    Check("Scanner.GetShadowBotUsers uses Account.xml display name",
+        users.FirstOrDefault(u => u.UserDir == profileA)?.DisplayName == "测试用户A (示例企业A)");
+    Check("Scanner.GetShadowBotUsers maps second account",
+        users.FirstOrDefault(u => u.UserDir == profileB)?.DisplayName == "测试用户B (示例企业B)");
+}
+finally
+{
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    try { Directory.Delete(usersRoot, true); } catch { }
+}
+
+var fallbackUsersRoot = NewTempDir();
+try
+{
+    File.WriteAllText(Path.Combine(fallbackUsersRoot, "Account.xml"),
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ArrayOfAccountInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+          <AccountInfo>
+            <Name>solo@example.com</Name>
+            <UserName>solo@example.com</UserName>
+            <UserInfoDisplayName>Solo</UserInfoDisplayName>
+            <EnterpriseName>Solo Inc</EnterpriseName>
+          </AccountInfo>
+        </ArrayOfAccountInfo>
+        """);
+    var soloProfile = Path.Combine(fallbackUsersRoot, "333333333333333333");
+    Directory.CreateDirectory(Path.Combine(soloProfile, "apps"));
+    var fallbackUsers = Scanner.GetShadowBotUsers(fallbackUsersRoot);
+    Check("Scanner.GetShadowBotUsers falls back to Account.xml order",
+        fallbackUsers.Count == 1 && fallbackUsers[0].DisplayName == "Solo (Solo Inc)");
+}
+finally
+{
+    try { Directory.Delete(fallbackUsersRoot, true); } catch { }
+}
+
+var logMapUsersRoot = NewTempDir();
+var logMapLogDir = NewTempDir();
+try
+{
+    File.WriteAllText(Path.Combine(logMapUsersRoot, "Account.xml"),
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ArrayOfAccountInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+          <AccountInfo>
+            <Name>first@example.com</Name>
+            <UserName>first@example.com</UserName>
+            <UserInfoDisplayName>First</UserInfoDisplayName>
+            <EnterpriseName>First Inc</EnterpriseName>
+          </AccountInfo>
+          <AccountInfo>
+            <Name>second@example.com</Name>
+            <UserName>second@example.com</UserName>
+            <UserInfoDisplayName>Second</UserInfoDisplayName>
+            <EnterpriseName>Second Inc</EnterpriseName>
+          </AccountInfo>
+        </ArrayOfAccountInfo>
+        """);
+
+    var logProfile = Path.Combine(logMapUsersRoot, "444444444444444444");
+    Directory.CreateDirectory(Path.Combine(logProfile, "apps"));
+    File.WriteAllText(Path.Combine(logMapLogDir, "20261223.log"),
+        "2026-12-23 10:00:00,000 [1] [INFO] : login success. username: second@example.com, platform: , auto_login: True\n" +
+        @"2026-12-23 10:00:01,000 [2] [INFO] : open C:\ShadowBot\users\444444444444444444\apps\demo\xbot_robot\package.json" + "\n");
+
+    var logMappedUsers = Scanner.GetShadowBotUsers(logMapUsersRoot, logMapLogDir);
+    Check("Scanner.GetShadowBotUsers maps profile by login history",
+        logMappedUsers.Count == 1 && logMappedUsers[0].DisplayName == "Second (Second Inc)");
+}
+finally
+{
+    try { Directory.Delete(logMapUsersRoot, true); } catch { }
+    try { Directory.Delete(logMapLogDir, true); } catch { }
+}
+
 Console.WriteLine(failed == 0 ? $"ALL {total} CHECKS PASSED" : $"{failed}/{total} CHECKS FAILED");
 return failed == 0 ? 0 : 1;
