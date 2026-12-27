@@ -8,10 +8,13 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>XbotDeployer</AssemblyName>
     <RootNamespace>XbotDeployer</RootNamespace>
-    <Version>2.2.1</Version>
+    <Version>6.4.14</Version>
     <Authors>tom613951</Authors>
     <Description>ShadowBot application packaging, migration, and cloud deployment tool.</Description>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
@@ -24,6 +27,10 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="XbotDeployer.Tests" />
   </ItemGroup>
 
 </Project>

@@ -23,6 +23,8 @@ public partial class ContactsWindow : FluentWindow
             // Theme watching is optional.
         }
 
+        // 静态容器保持平静主题细边，避免悬停出现黑框
+        Loaded += (_, _) => UiMotion.StaggerFadeIn([CardList, CardEdit], stepMs: 45, durationMs: UiMotion.NormalMs, offsetY: 8);
         LoadData();
     }
 
@@ -30,8 +32,10 @@ public partial class ContactsWindow : FluentWindow
     {
         try
         {
+            var list = _db.GetAll();
             GridContacts.ItemsSource = null;
-            GridContacts.ItemsSource = _db.GetAll();
+            GridContacts.ItemsSource = list;
+            EmptyContactsOverlay.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex)
         {
@@ -55,17 +59,22 @@ public partial class ContactsWindow : FluentWindow
         var password = TxtPwd.Password;
         var remark = TxtRemark.Text.Trim();
 
-        if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(password))
+        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(password))
         {
-            Dialogs.Warn("账号与密码不能为空。");
+            Dialogs.Warn("账号与密码不能为空白。");
             return;
         }
 
         try
         {
-            _db.AddOrUpdate(user, password, remark);
+            if (!_db.AddOrUpdate(user, password, remark, preserveExistingRemark: false))
+            {
+                Dialogs.Warn("账号或密码无效，未能保存。");
+                return;
+            }
             LoadData();
             ClearInputs();
+            WindowCoordinator.NotifyContactsChanged();
             Dialogs.Info($"接收人 [{user}] 已保存。");
         }
         catch (Exception ex)
@@ -89,6 +98,7 @@ public partial class ContactsWindow : FluentWindow
             _db.Delete(item.Username);
             LoadData();
             ClearInputs();
+            WindowCoordinator.NotifyContactsChanged();
         }
         catch (Exception ex)
         {

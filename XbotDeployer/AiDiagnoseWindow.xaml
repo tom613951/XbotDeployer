@@ -1,0 +1,285 @@
+<ui:FluentWindow x:Class="XbotDeployer.AiDiagnoseWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:local="clr-namespace:XbotDeployer"
+        xmlns:controls="clr-namespace:XbotDeployer.Controls"
+        Title="AI 报错诊断与排障分析"
+        Height="740" Width="980"
+        MinHeight="640" MinWidth="820"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="True"
+        WindowBackdropType="Mica"
+        ExtendsContentIntoTitleBar="True">
+
+    <ui:FluentWindow.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <Style x:Key="DiagCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="13,10" />
+        </Style>
+        <Style x:Key="DiagPillStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </ui:FluentWindow.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="AI 报错诊断与排障分析" ShowMaximize="True" ShowMinimize="True">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon Source="pack://application:,,,/Assets/app.ico" />
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
+
+        <Grid x:Name="RootContent" Grid.Row="1" Margin="16,6,16,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" MinHeight="110" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 顶部模型与操作栏 -->
+            <Border Grid.Row="0" Style="{StaticResource DiagCardStyle}" Margin="0,0,0,9">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="170" MaxWidth="270" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="0.2*" MinWidth="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                        <ui:SymbolIcon Symbol="Sparkle24" FontSize="16" Margin="0,0,6,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <TextBlock Text="诊断模型" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </StackPanel>
+
+                    <ComboBox x:Name="CmbProfiles" Grid.Column="1" DisplayMemberPath="DisplayLabel"
+                              SelectionChanged="CmbProfiles_SelectionChanged" Margin="0,0,8,0" />
+
+                    <Border x:Name="PillProtocol" Grid.Column="2" Style="{StaticResource DiagPillStyle}" Margin="0,0,8,0">
+                        <TextBlock x:Name="LblProtocolBadge" Text="未配置" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Border>
+
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:Button x:Name="BtnAnalyze" Content="开始分析" Icon="{ui:SymbolIcon Symbol=Play24}"
+                                   Appearance="Primary" IsDefault="True" Margin="0,0,6,0" Click="BtnAnalyze_Click" />
+                        <ui:Button x:Name="BtnStop" Content="停止" Icon="{ui:SymbolIcon Symbol=Stop24}"
+                                   Appearance="Danger" Margin="0,0,6,0" Visibility="Collapsed" Click="BtnStop_Click" />
+                        <ui:Button x:Name="BtnOpenSettings" Content="模型与 Skills 设置" Icon="{ui:SymbolIcon Symbol=Settings24}"
+                                   Click="BtnOpenSettings_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- 目标报错与补充说明 -->
+            <Border Grid.Row="1" Style="{StaticResource DiagCardStyle}" Margin="0,0,0,9">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,6,10,0" Width="76">
+                            <TextBlock Text="目标报错" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </StackPanel>
+                        <ui:TextBox x:Name="TxtTargetError" Grid.Column="1" AcceptsReturn="True" TextWrapping="Wrap"
+                                    MinHeight="38" MaxHeight="72" VerticalScrollBarVisibility="Auto"
+                                    FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI" FontSize="11.5"
+                                    PlaceholderText="自动带入已脱敏报错文本；也可直接粘贴需要诊断的错误日志" />
+                    </Grid>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0" Width="76">
+                            <TextBlock Text="补充说明" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <ui:TextBox x:Name="TxtExtraQuestion" Grid.Column="1"
+                                    PlaceholderText="选填补充现象或追问，例如：刚升级影刀版本 / 仅在特定应用发版时失败" />
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- 可展开: 排障 Skills 选择与已脱敏上下文预览 -->
+            <ui:CardExpander x:Name="ExpContext" Grid.Row="2" IsExpanded="False" ContentPadding="12,10" Margin="0,0,0,9">
+                <ui:CardExpander.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="15" Margin="0,0,6,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                        <TextBlock x:Name="LblContextSummary" Text="正在准备脱敏上下文与排障 Skills..." FontSize="12" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </StackPanel>
+                </ui:CardExpander.Header>
+
+                <ScrollViewer MaxHeight="135" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid Margin="0,0,12,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                        <TextBlock Text="本次参与诊断的排障 Skills（可勾选增减后重新分析）" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,5" />
+                        <ItemsControl x:Name="ItemsSkills">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="7" Padding="8,4" Margin="0,0,6,6" ToolTip="{Binding Tooltip}">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                                                <Setter Property="BorderThickness" Value="1" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                        <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" Click="SkillCheck_Click">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Skill.Name}" FontSize="11.5" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                <Border CornerRadius="3" Padding="4,0.5" Margin="5,0,0,0"
+                                                        Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                                    <TextBlock Text="{Binding TagLabel}" FontSize="10"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Text="将发送给模型的已脱敏上下文预览（凭据、密码、令牌与密钥均已替换为 [REDACTED]）"
+                                   FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                        <TextBox x:Name="TxtSanitizedPreview" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="100"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                 FontFamily="Consolas, Cascadia Mono, Microsoft YaHei UI" FontSize="11"
+                                 Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Padding="8,6" />
+                    </StackPanel>
+                </Grid>
+                </ScrollViewer>
+            </ui:CardExpander>
+
+            <!-- 主诊断结果区 -->
+            <Border x:Name="CardResult" Grid.Row="3" Style="{StaticResource DiagCardStyle}" Padding="14,12">
+                <Grid>
+                    <!-- 空态 1: 尚未配置任何模型 -->
+                    <StackPanel x:Name="EmptyNoModelState" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Visibility="Collapsed">
+                        <ui:SymbolIcon Symbol="Sparkle24" FontSize="36" HorizontalAlignment="Center" Margin="0,0,0,10"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <TextBlock Text="请先配置您自己的 AI 模型" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,6" />
+                        <TextBlock Text="XbotDeployer 不内置任何厂商默认地址、模型名称或密钥。点击下方按钮完成自定义模型配置后，将自动载入已脱敏报错与匹配的排障 Skills 开始分析。"
+                                   FontSize="12" TextWrapping="Wrap" TextAlignment="Center" LineHeight="19"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,14" />
+                        <ui:Button Content="配置自定义模型" Icon="{ui:SymbolIcon Symbol=Settings24}" Appearance="Primary"
+                                   HorizontalAlignment="Center" Padding="14,7" Click="BtnOpenSettings_Click" />
+                    </StackPanel>
+
+                    <!-- 空态 2: 已有模型但待发起分析 -->
+                    <StackPanel x:Name="IdlePromptState" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420" Visibility="Collapsed">
+                        <ui:SymbolIcon Symbol="DocumentText24" FontSize="32" HorizontalAlignment="Center" Margin="0,0,0,8"
+                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        <TextBlock Text="准备就绪" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,5" />
+                        <TextBlock Text="请在上方确认目标报错或补充说明后，点击「开始分析」获取根因定位、分层排查步骤与修复建议。"
+                                   FontSize="12" TextWrapping="Wrap" TextAlignment="Center" LineHeight="19"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <!-- 流式诊断结果视图 -->
+                    <ScrollViewer x:Name="ResultScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                        <StackPanel Margin="0,0,6,4">
+                            <!-- 错误 / 中断 / 拒答提示条 -->
+                            <Border x:Name="BannerDiagnoseError" Visibility="Collapsed" Margin="0,0,0,10" Padding="10,8" CornerRadius="7"
+                                    Background="{DynamicResource SystemFillColorCriticalBackgroundBrush}"
+                                    BorderBrush="{DynamicResource SystemFillColorCriticalBrush}" BorderThickness="1">
+                                <TextBlock x:Name="LblDiagnoseError" FontSize="12" TextWrapping="Wrap" LineHeight="18"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            </Border>
+
+                            <!-- 思考过程（默认折叠，收到 Reasoning 时展示） -->
+                            <ui:CardExpander x:Name="ExpReasoning" Visibility="Collapsed" IsExpanded="False" ContentPadding="10,8" Margin="0,0,0,10">
+                                <ui:CardExpander.Header>
+                                    <TextBlock x:Name="LblReasoningHeader" Text="模型思考过程" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </ui:CardExpander.Header>
+                                <TextBox x:Name="TxtReasoning" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="180"
+                                         VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent"
+                                         FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </ui:CardExpander>
+
+                            <!-- Markdown 诊断正文 -->
+                            <ContentControl x:Name="MarkdownResultHost" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <!-- 底部状态与操作栏 -->
+            <Grid Grid.Row="4" Margin="0,9,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ProgressBar x:Name="ProgressAnalyze" Width="64" Height="5" IsIndeterminate="True"
+                                 Visibility="Collapsed" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="LblRunStatus" Text="就绪" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <Border x:Name="PillUsage" Style="{StaticResource DiagPillStyle}" Margin="10,0,0,0" Visibility="Collapsed">
+                        <TextBlock x:Name="LblUsage" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <ui:Button x:Name="BtnCopyReport" Content="复制诊断报告" Icon="{ui:SymbolIcon Symbol=Copy24}"
+                               Margin="0,0,8,0" IsEnabled="False" Click="BtnCopyReport_Click" />
+                    <ui:Button Content="关闭" IsCancel="True" Click="BtnClose_Click" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

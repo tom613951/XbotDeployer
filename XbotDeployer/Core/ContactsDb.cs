@@ -1,22 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace XbotDeployer.Core;
 
-public record ContactItem(long Id, string Username, string Password, string Remark, string CreatedAt, string? LastUsedAt);
+public record ContactItem(long Id, string Username, string Password, string Remark, string CreatedAt, string? LastUsedAt)
+{
+    public string DisplayLabel => string.IsNullOrWhiteSpace(Remark) ? Username : $"{Remark} ({Username})";
+}
 
 public sealed class ContactsDb
 {
-    private static readonly byte[] LocalKey = Encoding.UTF8.GetBytes("xbot_deployer_local_key");
+    private static readonly byte[] LegacyXorKey = Encoding.UTF8.GetBytes("xbot_deployer_local_key");
     private readonly string _dbPath;
 
     public ContactsDb(string? dbPath = null)
     {
         _dbPath = dbPath ?? ResolveDefaultDbPath();
+        var dir = Path.GetDirectoryName(_dbPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         InitDb();
     }
 
@@ -33,51 +37,95 @@ public sealed class ContactsDb
             try
             {
                 File.Move(legacyDb, appDataDb);
+                return appDataDb;
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // The legacy process may still be running; retry migration on the next launch.
+                // 目录只读或旧进程占用导致 Move 失败时，回退到先写临时文件再原子替换；
+                // 若连复制也失败，则继续使用旧库路径，绝不新建空白库遮蔽既有联系人。
+                var tempCopy = appDataDb + ".migrating." + Guid.NewGuid().ToString("N");
+                try
+                {
+                    File.Copy(legacyDb, tempCopy, overwrite: true);
+                    File.Move(tempCopy, appDataDb, overwrite: false);
+                    try { File.Delete(legacyDb); } catch { }
+                    return appDataDb;
+                }
+                catch
+                {
+                    try { if (File.Exists(tempCopy)) File.Delete(tempCopy); } catch { }
+                    return File.Exists(appDataDb) ? appDataDb : legacyDb;
+                }
             }
         }
 
         return appDataDb;
     }
 
-    private static string Obfuscate(string text)
+    internal static string EncryptPassword(string plainText)
     {
-        if (string.IsNullOrEmpty(text)) return text;
-        var bytes = Encoding.UTF8.GetBytes(text);
-        for (var i = 0; i < bytes.Length; i++)
-        {
-            bytes[i] = (byte)(bytes[i] ^ LocalKey[i % LocalKey.Length]);
-        }
-        return "xbot:" + Convert.ToBase64String(bytes);
+        if (string.IsNullOrEmpty(plainText)) return plainText;
+        var bytes = Encoding.UTF8.GetBytes(plainText);
+        var cipher = CommonUtil.ProtectCurrentUser(bytes);
+        return "dpapi:" + Convert.ToBase64String(cipher);
     }
 
-    private static string Deobfuscate(string b64Text)
+    internal static string DecryptPassword(string stored)
     {
-        if (string.IsNullOrEmpty(b64Text) || !b64Text.StartsWith("xbot:")) return b64Text;
-        try
+        if (string.IsNullOrEmpty(stored)) return stored;
+
+        if (stored.StartsWith("dpapi:", StringComparison.Ordinal))
         {
-            var raw = Convert.FromBase64String(b64Text[5..]);
-            for (var i = 0; i < raw.Length; i++)
+            try
             {
-                raw[i] = (byte)(raw[i] ^ LocalKey[i % LocalKey.Length]);
+                var raw = Convert.FromBase64String(stored[6..]);
+                var plain = CommonUtil.UnprotectCurrentUser(raw);
+                return Encoding.UTF8.GetString(plain);
             }
-            return Encoding.UTF8.GetString(raw);
+            catch
+            {
+                return "";
+            }
         }
-        catch
+
+        if (stored.StartsWith("xbot:", StringComparison.Ordinal))
         {
-            return b64Text;
+            try
+            {
+                var raw = Convert.FromBase64String(stored[5..]);
+                for (var i = 0; i < raw.Length; i++)
+                {
+                    raw[i] = (byte)(raw[i] ^ LegacyXorKey[i % LegacyXorKey.Length]);
+                }
+                return Encoding.UTF8.GetString(raw);
+            }
+            catch
+            {
+                return stored;
+            }
         }
+
+        return stored;
     }
 
-    private SqliteConnection GetConnection() => new($"Data Source={_dbPath}");
+    private SqliteConnection OpenConnection()
+    {
+        var csb = new SqliteConnectionStringBuilder
+        {
+            DataSource = _dbPath,
+            DefaultTimeout = 5
+        };
+        var conn = new SqliteConnection(csb.ToString());
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout = 5000;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
 
     private void InitDb()
     {
-        using var conn = GetConnection();
-        conn.Open();
+        using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             CREATE TABLE IF NOT EXISTS user (
@@ -94,8 +142,7 @@ public sealed class ContactsDb
     public List<ContactItem> GetAll()
     {
         var list = new List<ContactItem>();
-        using var conn = GetConnection();
-        conn.Open();
+        using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT id, username, password, remark, created_at, last_used_at FROM user ORDER BY id DESC";
         using var reader = cmd.ExecuteReader();
@@ -103,7 +150,7 @@ public sealed class ContactsDb
         {
             var id = reader.GetInt64(0);
             var user = reader.GetString(1);
-            var pwd = Deobfuscate(reader.GetString(2));
+            var pwd = DecryptPassword(reader.GetString(2));
             var remark = reader.IsDBNull(3) ? "" : reader.GetString(3);
             var created = reader.IsDBNull(4) ? "" : reader.GetString(4);
             var lastUsed = reader.IsDBNull(5) ? null : reader.GetString(5);
@@ -112,33 +159,40 @@ public sealed class ContactsDb
         return list;
     }
 
-    public bool AddOrUpdate(string username, string password, string remark = "")
+    public bool AddOrUpdate(string username, string password, string remark = "", bool preserveExistingRemark = false)
     {
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             return false;
 
-        var encPassword = Obfuscate(password.Trim());
-        using var conn = GetConnection();
-        conn.Open();
+        // 保留密码原样（不做 Trim），与 AuthService.LoginShadowBotAsync 保持一致
+        var encPassword = EncryptPassword(password);
+        using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            INSERT INTO user (username, password, remark, last_used_at)
-            VALUES ($u, $p, $r, CURRENT_TIMESTAMP)
-            ON CONFLICT(username) DO UPDATE SET
-                password = excluded.password,
-                remark = excluded.remark,
-                last_used_at = CURRENT_TIMESTAMP;";
+        cmd.CommandText = preserveExistingRemark
+            ? @"
+                INSERT INTO user (username, password, remark, last_used_at)
+                VALUES ($u, $p, $r, CURRENT_TIMESTAMP)
+                ON CONFLICT(username) DO UPDATE SET
+                    password = excluded.password,
+                    remark = CASE WHEN TRIM(COALESCE(user.remark, '')) <> '' THEN user.remark ELSE excluded.remark END,
+                    last_used_at = CURRENT_TIMESTAMP;"
+            : @"
+                INSERT INTO user (username, password, remark, last_used_at)
+                VALUES ($u, $p, $r, CURRENT_TIMESTAMP)
+                ON CONFLICT(username) DO UPDATE SET
+                    password = excluded.password,
+                    remark = excluded.remark,
+                    last_used_at = CURRENT_TIMESTAMP;";
         cmd.Parameters.AddWithValue("$u", username.Trim());
         cmd.Parameters.AddWithValue("$p", encPassword);
-        cmd.Parameters.AddWithValue("$r", remark.Trim());
+        cmd.Parameters.AddWithValue("$r", (remark ?? "").Trim());
         cmd.ExecuteNonQuery();
         return true;
     }
 
     public bool Delete(string username)
     {
-        using var conn = GetConnection();
-        conn.Open();
+        using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM user WHERE username = $u";
         cmd.Parameters.AddWithValue("$u", username.Trim());
@@ -147,8 +201,7 @@ public sealed class ContactsDb
 
     public ContactItem? GetByUsername(string username)
     {
-        using var conn = GetConnection();
-        conn.Open();
+        using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT id, username, password, remark, created_at, last_used_at FROM user WHERE username = $u";
         cmd.Parameters.AddWithValue("$u", username.Trim());
@@ -157,7 +210,7 @@ public sealed class ContactsDb
         {
             var id = reader.GetInt64(0);
             var user = reader.GetString(1);
-            var pwd = Deobfuscate(reader.GetString(2));
+            var pwd = DecryptPassword(reader.GetString(2));
             var remark = reader.IsDBNull(3) ? "" : reader.GetString(3);
             var created = reader.IsDBNull(4) ? "" : reader.GetString(4);
             var lastUsed = reader.IsDBNull(5) ? null : reader.GetString(5);

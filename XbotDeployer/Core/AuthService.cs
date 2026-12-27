@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace XbotDeployer.Core;
@@ -14,7 +14,8 @@ public static class AuthService
     public static async Task<(bool Success, string Message, JsonElement? Data)> LoginShadowBotAsync(
         string username,
         string password,
-        string authHeader = DefaultBasicAuth)
+        string authHeader = DefaultBasicAuth,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
         {
@@ -35,7 +36,7 @@ public static class AuthService
         client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", authHeader);
 
-        var formContent = new FormUrlEncodedContent(new[]
+        using var formContent = new FormUrlEncodedContent(new[]
         {
             new KeyValuePair<string, string>("crypt", "metal"),
             new KeyValuePair<string, string>("grant_type", "password"),
@@ -46,8 +47,8 @@ public static class AuthService
 
         try
         {
-            var response = await client.PostAsync("https://api.yingdao.com/oauth/token", formContent);
-            var resStr = await response.Content.ReadAsStringAsync();
+            using var response = await client.PostAsync("https://api.yingdao.com/oauth/token", formContent, ct).ConfigureAwait(false);
+            var resStr = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
             JsonDocument? doc = null;
             try
@@ -56,28 +57,49 @@ public static class AuthService
             }
             catch
             {
-                // Non JSON payload falls through to the HTTP status based message below.
+                // Non-JSON payload falls through to truncated HTTP status message below.
             }
 
-            if (doc is not null && doc.RootElement.TryGetProperty("access_token", out var tokenProp) &&
-                !string.IsNullOrWhiteSpace(tokenProp.GetString()))
+            using (doc)
             {
-                return (true, "登录成功", doc.RootElement.Clone());
-            }
-
-            if (doc is not null)
-            {
-                var root = doc.RootElement;
-                var msg = root.TryGetProperty("msg", out var m) ? m.GetString() :
-                          (root.TryGetProperty("error_description", out var ed) ? ed.GetString() : null);
-                if (string.IsNullOrEmpty(msg))
+                if (doc is not null && doc.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    msg = "账号或密码不正确";
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("access_token", out var tokenProp) &&
+                        tokenProp.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(tokenProp.GetString()))
+                    {
+                        return (true, "登录成功", root.Clone());
+                    }
+
+                    string? msg = null;
+                    if (root.TryGetProperty("msg", out var m) && m.ValueKind == JsonValueKind.String)
+                    {
+                        msg = m.GetString();
+                    }
+                    else if (root.TryGetProperty("error_description", out var ed) && ed.ValueKind == JsonValueKind.String)
+                    {
+                        msg = ed.GetString();
+                    }
+
+                    if (string.IsNullOrWhiteSpace(msg))
+                    {
+                        msg = "账号或密码不正确";
+                    }
+                    return (false, $"登录失败: {msg}", null);
                 }
-                return (false, $"登录失败: {msg}", null);
             }
 
-            return (false, $"登录失败 (HTTP {response.StatusCode}): {resStr}", null);
+            var preview = CommonUtil.TruncateForDisplay(resStr, 200);
+            return (false, $"登录失败 (HTTP {(int)response.StatusCode}): {preview}", null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (TaskCanceledException)
+        {
+            return (false, "登录请求超时，请检查网络连接", null);
         }
         catch (Exception ex)
         {

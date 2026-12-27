@@ -1,8 +1,9 @@
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
-using UiMessageBox = Wpf.Ui.Controls.MessageBox;
-using UiMessageBoxResult = Wpf.Ui.Controls.MessageBoxResult;
 
 namespace XbotDeployer;
 
@@ -14,48 +15,183 @@ public enum DeleteAppMode
 }
 
 /// <summary>
-/// Shared WinUI 3 styled confirmation and notification dialogs.
+/// 统一 WinUI 3 Fluent 模态对话框。全部通过原生 ShowDialog() 嵌套消息循环弹出，
+/// 杜绝 ShowDialogAsync().GetAwaiter().GetResult() 在 Closing 等事件中引发的 Dispatcher 死锁。
 /// </summary>
 internal static class Dialogs
 {
+    private enum DialogTone { Info, Warn, Error, Confirm }
+
     public static void Info(string message, string title = "提示") =>
-        Show(message, title, fatal: false, confirm: false);
+        Show(message, title, DialogTone.Info);
 
     public static void Warn(string message, string title = "提示") =>
-        Show(message, title, fatal: false, confirm: false);
+        Show(message, title, DialogTone.Warn);
 
     public static void Error(string message, string title = "错误") =>
-        Show(message, title, fatal: true, confirm: false);
+        Show(message, title, DialogTone.Error);
 
     public static bool Confirm(string message, string title = "确认操作") =>
-        Show(message, title, fatal: false, confirm: true);
+        Show(message, title, DialogTone.Confirm);
 
-    /// <summary>
-    /// 弹出包含删除模式选项的高级删除确认弹窗（支持“云端同步删除”与“仅清除本地缓存”）
-    /// </summary>
-    public static DeleteAppMode ConfirmDeleteWithOptions(string appName)
+    private static Window? ResolveOwner()
     {
-        var owner = System.Windows.Application.Current?.Windows
-            .OfType<Window>()
-            .FirstOrDefault(w => w.IsActive) ?? System.Windows.Application.Current?.MainWindow;
+        var app = Application.Current;
+        if (app is null) return null;
+        var active = app.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w.IsLoaded && w.IsVisible);
+        if (active is not null) return active;
+        var main = app.MainWindow;
+        if (main is { IsLoaded: true, IsVisible: true }) return main;
+        return app.Windows.OfType<Window>().LastOrDefault(w => w.IsLoaded && w.IsVisible);
+    }
 
+    private static FluentWindow CreateModalWindow(string title, double width)
+    {
+        var owner = ResolveOwner();
         var win = new FluentWindow
         {
-            Title = "删除应用确认",
-            Width = 500,
-            Height = 330,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Title = title,
+            Width = width,
+            SizeToContent = SizeToContent.Height,
+            MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height * 0.8),
+            WindowStartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            WindowBackdropType = WindowBackdropType.Mica,
+            ExtendsContentIntoTitleBar = true,
             ResizeMode = ResizeMode.NoResize,
-            Owner = owner
+            ShowInTaskbar = false
         };
+        try { SystemThemeWatcher.Watch(win); } catch { }
+        if (owner is not null)
+        {
+            win.Owner = owner;
+        }
+        return win;
+    }
 
-        var rootGrid = new System.Windows.Controls.Grid { Margin = new Thickness(24) };
-        rootGrid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = System.Windows.GridLength.Auto });
-        rootGrid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
-        rootGrid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = System.Windows.GridLength.Auto });
+    private static Grid WrapWithTitleBar(string title, UIElement content)
+    {
+        var outer = new Grid();
+        outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var titleBar = new TitleBar
+        {
+            Title = title,
+            ShowMaximize = false,
+            ShowMinimize = false
+        };
+        Grid.SetRow(titleBar, 0);
+        Grid.SetRow(content, 1);
+        outer.Children.Add(titleBar);
+        outer.Children.Add(content);
+        return outer;
+    }
 
-        // 标题区
-        var headerPanel = new System.Windows.Controls.StackPanel { Margin = new Thickness(0, 0, 0, 16) };
+    private static bool Show(string message, string title, DialogTone tone)
+    {
+        var isConfirm = tone == DialogTone.Confirm;
+        var win = CreateModalWindow(title, width: 440);
+
+        var rootGrid = new Grid { Margin = new Thickness(22, 20, 22, 18) };
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // 标题行 + 语义图标
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+        var (symbol, brushKey) = tone switch
+        {
+            DialogTone.Error => (SymbolRegular.ErrorCircle24, "SystemFillColorCriticalBrush"),
+            DialogTone.Warn => (SymbolRegular.Warning24, "SystemFillColorCautionBrush"),
+            DialogTone.Confirm => (SymbolRegular.QuestionCircle24, "AccentTextFillColorPrimaryBrush"),
+            _ => (SymbolRegular.Info24, "AccentTextFillColorPrimaryBrush")
+        };
+        var icon = new SymbolIcon(symbol) { FontSize = 20, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0) };
+        icon.SetResourceReference(Control.ForegroundProperty, brushKey);
+        var lblTitle = new Wpf.Ui.Controls.TextBlock
+        {
+            Text = title,
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        };
+        header.Children.Add(icon);
+        header.Children.Add(lblTitle);
+        Grid.SetRow(header, 0);
+        rootGrid.Children.Add(header);
+
+        // 可滚动、可选择复制的正文
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MaxHeight = 280,
+            Margin = new Thickness(0, 0, 0, 18)
+        };
+        var txtMsg = new System.Windows.Controls.TextBox
+        {
+            Text = message,
+            IsReadOnly = true,
+            BorderThickness = new Thickness(0),
+            Background = System.Windows.Media.Brushes.Transparent,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 13,
+            Padding = new Thickness(0),
+            IsTabStop = false
+        };
+        txtMsg.SetResourceReference(Control.ForegroundProperty, "TextFillColorPrimaryBrush");
+        scroll.Content = txtMsg;
+        Grid.SetRow(scroll, 1);
+        rootGrid.Children.Add(scroll);
+
+        // 底部按钮栏
+        var btnPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        Grid.SetRow(btnPanel, 2);
+
+        if (isConfirm)
+        {
+            var btnCancel = new Wpf.Ui.Controls.Button
+            {
+                Content = "取消",
+                MinWidth = 84,
+                Margin = new Thickness(0, 0, 8, 0),
+                IsCancel = true
+            };
+            btnCancel.Click += (_, _) => win.DialogResult = false;
+            btnPanel.Children.Add(btnCancel);
+        }
+
+        var btnPrimary = new Wpf.Ui.Controls.Button
+        {
+            Content = isConfirm ? "确定" : "知道了",
+            Appearance = tone == DialogTone.Error ? ControlAppearance.Danger : ControlAppearance.Primary,
+            MinWidth = 88,
+            IsDefault = true,
+            IsCancel = !isConfirm
+        };
+        btnPrimary.Click += (_, _) => win.DialogResult = true;
+        btnPanel.Children.Add(btnPrimary);
+        rootGrid.Children.Add(btnPanel);
+
+        win.Content = WrapWithTitleBar(title, rootGrid);
+        win.Loaded += (_, _) =>
+        {
+            UiMotion.FadeIn(rootGrid, 150, 5);
+            btnPrimary.Focus();
+        };
+        var dialogResult = win.ShowDialog() == true;
+        return isConfirm && dialogResult;
+    }
+
+    public static DeleteAppMode ConfirmDeleteWithOptions(string appName)
+    {
+        var win = CreateModalWindow("删除应用确认", width: 500);
+
+        var rootGrid = new Grid { Margin = new Thickness(24) };
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var headerPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
         var lblTitle = new Wpf.Ui.Controls.TextBlock
         {
             Text = $"确定要删除应用【{appName}】吗？",
@@ -67,90 +203,93 @@ internal static class Dialogs
         var lblSubtitle = new Wpf.Ui.Controls.TextBlock
         {
             Text = "请选择本次操作的执行方式：",
-            FontSize = 12,
-            Foreground = System.Windows.Media.Brushes.Gray
+            FontSize = 12
         };
+        lblSubtitle.SetResourceReference(Wpf.Ui.Controls.TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         headerPanel.Children.Add(lblTitle);
         headerPanel.Children.Add(lblSubtitle);
-        System.Windows.Controls.Grid.SetRow(headerPanel, 0);
+        Grid.SetRow(headerPanel, 0);
         rootGrid.Children.Add(headerPanel);
 
-        // 选项区 (单选卡片)
-        var optionsPanel = new System.Windows.Controls.StackPanel();
+        var optionsPanel = new StackPanel();
 
-        // 选项 1: 仅清除本地缓存 (默认推荐选中，避免用户误删云端数据)
-        var rbLocalOnly = new System.Windows.Controls.RadioButton
+        var rbLocalOnly = new RadioButton
         {
             GroupName = "DeleteOption",
             IsChecked = true,
             Margin = new Thickness(0, 0, 0, 14)
         };
-        var rb1Content = new System.Windows.Controls.StackPanel();
+        var rb1Content = new StackPanel();
         rb1Content.Children.Add(new Wpf.Ui.Controls.TextBlock
         {
             Text = "仅清除本地缓存与文件 [默认推荐，防误删]",
             FontWeight = FontWeights.SemiBold,
             FontSize = 13
         });
-        rb1Content.Children.Add(new Wpf.Ui.Controls.TextBlock
+        var rb1Desc = new Wpf.Ui.Controls.TextBlock
         {
             Text = "仅删除本电脑上的本地代码目录以释放空间；保留影刀云端空间，可在影刀中随时重新下载。",
             FontSize = 11,
-            Foreground = System.Windows.Media.Brushes.DarkGray,
+            TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 0)
-        });
+        };
+        rb1Desc.SetResourceReference(Wpf.Ui.Controls.TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        rb1Content.Children.Add(rb1Desc);
         rbLocalOnly.Content = rb1Content;
         optionsPanel.Children.Add(rbLocalOnly);
 
-        // 选项 2: 云端与本地同步彻底删除 (需用户主动手动勾选)
-        var rbCloudAndLocal = new System.Windows.Controls.RadioButton
+        var rbCloudAndLocal = new RadioButton
         {
             GroupName = "DeleteOption",
             IsChecked = false,
             Margin = new Thickness(0, 0, 0, 6)
         };
-        var rb2Content = new System.Windows.Controls.StackPanel();
-        rb2Content.Children.Add(new Wpf.Ui.Controls.TextBlock
+        var rb2Content = new StackPanel();
+        var rb2Title = new Wpf.Ui.Controls.TextBlock
         {
             Text = "彻底删除（本地与影刀云端同步销毁）[高危操作]",
             FontWeight = FontWeights.SemiBold,
-            FontSize = 13,
-            Foreground = System.Windows.Media.Brushes.OrangeRed
-        });
-        rb2Content.Children.Add(new Wpf.Ui.Controls.TextBlock
+            FontSize = 13
+        };
+        rb2Title.SetResourceReference(Wpf.Ui.Controls.TextBlock.ForegroundProperty, "SystemFillColorCriticalBrush");
+        rb2Content.Children.Add(rb2Title);
+        var rb2Desc = new Wpf.Ui.Controls.TextBlock
         {
-            Text = "彻底清理本地代码，并调用影刀官方云端网关彻底注销销毁该应用，防止重新同步。",
+            Text = "彻底清理本地代码，并在确认当前影刀客户端登录账号一致时调用官方网关注销云端应用。",
             FontSize = 11,
-            Foreground = System.Windows.Media.Brushes.DarkGray,
+            TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 0)
-        });
+        };
+        rb2Desc.SetResourceReference(Wpf.Ui.Controls.TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        rb2Content.Children.Add(rb2Desc);
         rbCloudAndLocal.Content = rb2Content;
         optionsPanel.Children.Add(rbCloudAndLocal);
 
-        System.Windows.Controls.Grid.SetRow(optionsPanel, 1);
+        Grid.SetRow(optionsPanel, 1);
         rootGrid.Children.Add(optionsPanel);
 
-        // 底部按钮栏
-        var btnPanel = new System.Windows.Controls.StackPanel
+        var btnPanel = new StackPanel
         {
-            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 16, 0, 0)
+            Margin = new Thickness(0, 18, 0, 0)
         };
-        System.Windows.Controls.Grid.SetRow(btnPanel, 2);
+        Grid.SetRow(btnPanel, 2);
 
         var btnCancel = new Wpf.Ui.Controls.Button
         {
             Content = "取消",
             Width = 90,
-            Margin = new Thickness(0, 0, 10, 0)
+            Margin = new Thickness(0, 0, 10, 0),
+            IsCancel = true
         };
 
         var btnConfirm = new Wpf.Ui.Controls.Button
         {
             Content = "确认删除",
             Appearance = ControlAppearance.Danger,
-            Width = 100
+            Width = 100,
+            IsDefault = true
         };
 
         var selectedMode = DeleteAppMode.Cancel;
@@ -161,58 +300,43 @@ internal static class Dialogs
                 ? DeleteAppMode.CloudAndLocal
                 : DeleteAppMode.LocalOnly;
             win.DialogResult = true;
-            win.Close();
         };
 
         btnCancel.Click += (_, _) =>
         {
             selectedMode = DeleteAppMode.Cancel;
             win.DialogResult = false;
-            win.Close();
         };
 
         btnPanel.Children.Add(btnCancel);
         btnPanel.Children.Add(btnConfirm);
         rootGrid.Children.Add(btnPanel);
 
-        win.Content = rootGrid;
+        win.Content = WrapWithTitleBar("删除应用确认", rootGrid);
+        win.Loaded += (_, _) => UiMotion.FadeIn(rootGrid, 180, 6);
         win.ShowDialog();
 
         return selectedMode;
     }
 
-    /// <summary>
-    /// 弹出美观的单行文本输入对话框
-    /// </summary>
     public static string? Prompt(string promptText, string defaultText = "", string title = "重命名应用")
     {
-        var owner = System.Windows.Application.Current?.Windows
-            .OfType<Window>()
-            .FirstOrDefault(w => w.IsActive) ?? System.Windows.Application.Current?.MainWindow;
+        var win = CreateModalWindow(title, width: 420);
 
-        var win = new FluentWindow
-        {
-            Title = title,
-            Width = 420,
-            Height = 220,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize,
-            Owner = owner
-        };
-
-        var rootGrid = new System.Windows.Controls.Grid { Margin = new Thickness(20) };
-        rootGrid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = System.Windows.GridLength.Auto });
-        rootGrid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
-        rootGrid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = System.Windows.GridLength.Auto });
+        var rootGrid = new Grid { Margin = new Thickness(20) };
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var lblPrompt = new Wpf.Ui.Controls.TextBlock
         {
             Text = promptText,
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12)
         };
-        System.Windows.Controls.Grid.SetRow(lblPrompt, 0);
+        Grid.SetRow(lblPrompt, 0);
         rootGrid.Children.Add(lblPrompt);
 
         var txtInput = new Wpf.Ui.Controls.TextBox
@@ -221,29 +345,31 @@ internal static class Dialogs
             VerticalAlignment = VerticalAlignment.Center,
             ClearButtonEnabled = true
         };
-        System.Windows.Controls.Grid.SetRow(txtInput, 1);
+        Grid.SetRow(txtInput, 1);
         rootGrid.Children.Add(txtInput);
 
-        var btnPanel = new System.Windows.Controls.StackPanel
+        var btnPanel = new StackPanel
         {
-            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 16, 0, 0)
+            Margin = new Thickness(0, 18, 0, 0)
         };
-        System.Windows.Controls.Grid.SetRow(btnPanel, 2);
+        Grid.SetRow(btnPanel, 2);
 
         var btnCancel = new Wpf.Ui.Controls.Button
         {
             Content = "取消",
-            Width = 80,
-            Margin = new Thickness(0, 0, 8, 0)
+            Width = 84,
+            Margin = new Thickness(0, 0, 8, 0),
+            IsCancel = true
         };
 
         var btnOk = new Wpf.Ui.Controls.Button
         {
             Content = "确定",
             Appearance = ControlAppearance.Primary,
-            Width = 80
+            Width = 84,
+            IsDefault = true
         };
 
         string? result = null;
@@ -252,27 +378,20 @@ internal static class Dialogs
         {
             result = txtInput.Text;
             win.DialogResult = true;
-            win.Close();
         };
 
-        btnCancel.Click += (_, _) =>
-        {
-            win.DialogResult = false;
-            win.Close();
-        };
+        btnCancel.Click += (_, _) => win.DialogResult = false;
 
         txtInput.KeyDown += (_, ke) =>
         {
-            if (ke.Key == System.Windows.Input.Key.Enter)
+            if (ke.Key == Key.Enter)
             {
                 result = txtInput.Text;
                 win.DialogResult = true;
-                win.Close();
             }
-            else if (ke.Key == System.Windows.Input.Key.Escape)
+            else if (ke.Key == Key.Escape)
             {
                 win.DialogResult = false;
-                win.Close();
             }
         };
 
@@ -280,43 +399,14 @@ internal static class Dialogs
         btnPanel.Children.Add(btnOk);
         rootGrid.Children.Add(btnPanel);
 
-        win.Content = rootGrid;
-
+        win.Content = WrapWithTitleBar(title, rootGrid);
         win.Loaded += (_, _) =>
         {
+            UiMotion.FadeIn(rootGrid, 160, 5);
             txtInput.Focus();
             txtInput.SelectAll();
         };
 
         return win.ShowDialog() == true ? result : null;
-    }
-
-    private static bool Show(string message, string title, bool fatal, bool confirm)
-    {
-        var box = new UiMessageBox
-        {
-            Title = title,
-            Content = message,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            PrimaryButtonText = confirm ? "确定" : "OK",
-            PrimaryButtonAppearance = fatal
-                ? ControlAppearance.Danger
-                : ControlAppearance.Primary,
-            IsSecondaryButtonEnabled = false,
-            IsCloseButtonEnabled = confirm,
-            CloseButtonText = confirm ? "取消" : string.Empty
-        };
-
-        var owner = System.Windows.Application.Current?.Windows
-            .OfType<Window>()
-            .FirstOrDefault(w => w.IsActive) ?? System.Windows.Application.Current?.MainWindow;
-
-        if (owner is not null)
-        {
-            box.Owner = owner;
-        }
-
-        var result = box.ShowDialogAsync().GetAwaiter().GetResult();
-        return confirm && result == UiMessageBoxResult.Primary;
     }
 }

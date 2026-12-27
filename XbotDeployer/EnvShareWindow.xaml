@@ -1,0 +1,480 @@
+<ui:FluentWindow x:Class="XbotDeployer.EnvShareWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:local="clr-namespace:XbotDeployer"
+        xmlns:controls="clr-namespace:XbotDeployer.Controls"
+        Title="环境共享与存储优化"
+        Height="880" Width="1160"
+        MinHeight="720" MinWidth="940"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="True"
+        WindowBackdropType="Mica"
+        ExtendsContentIntoTitleBar="True">
+
+    <ui:FluentWindow.Resources>
+        <Style x:Key="StorageRowStyle" TargetType="DataGridRow" BasedOn="{StaticResource AppDataGridRowStyle}">
+            <Setter Property="ToolTip" Value="{Binding Tooltip}" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+        <Style x:Key="StorageCellStyle" TargetType="DataGridCell" BasedOn="{StaticResource AppDataGridCellStyle}">
+            <Setter Property="Padding" Value="9,4" />
+        </Style>
+        <Style x:Key="StorageHeaderStyle" TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppDataGridHeaderStyle}">
+            <Setter Property="Padding" Value="9,6" />
+        </Style>
+        <Style x:Key="StorageHeaderRightStyle" TargetType="DataGridColumnHeader" BasedOn="{StaticResource StorageHeaderStyle}">
+            <Setter Property="HorizontalContentAlignment" Value="Right" />
+        </Style>
+        <Style x:Key="ConflictRowStyle" TargetType="DataGridRow" BasedOn="{StaticResource AppDataGridRowStyle}">
+            <Setter Property="ToolTip" Value="{Binding Tooltip}" />
+        </Style>
+        <Style x:Key="SavingsCellTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CellTextRightStyle}">
+            <Setter Property="Foreground" Value="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasSavings}" Value="True">
+                    <Setter Property="Foreground" Value="{ui:ThemeResource SystemFillColorSuccessBrush}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </ui:FluentWindow.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题栏 -->
+        <ui:TitleBar Grid.Row="0" Title="环境共享与存储优化" ShowMaximize="True" ShowMinimize="True">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon Source="pack://application:,,,/Assets/app.ico" />
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
+
+        <!-- 主内容 -->
+        <Grid x:Name="RootContent" Grid.Row="1" Margin="16,6,16,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition x:Name="RowStorage" Height="1.4*" MinHeight="210" MaxHeight="296" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition x:Name="RowLog" Height="*" MinHeight="140" />
+            </Grid.RowDefinitions>
+
+            <!-- 顶部状态条：3 张等高紧凑状态卡 -->
+            <Grid x:Name="TopCardsRow" Grid.Row="0" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="1.38*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- 卡片 1: 全局挂钩 -->
+                <Border x:Name="CardHook" Grid.Column="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        CornerRadius="10" Padding="13,11"
+                        BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <Border.ToolTip>
+                        <local:TooltipInfo Title="全局挂钩状态"
+                                           Description="在影刀基础 Python 目录中写入轻量启动钩子，使所有应用 venv 自动挂载共享池路径；裸 python.exe 会保持完全隔离，不影响系统或其他脚本。"
+                                           Note="影刀版本升级后需补装一次挂钩以继续覆盖新版本目录。" />
+                    </Border.ToolTip>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" MinHeight="26" Margin="0,0,0,7">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon x:Name="IconHookStatus" Symbol="ShieldCheckmark24" FontSize="16" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{ui:ThemeResource SystemFillColorNeutralBrush}" />
+                                <ui:TextBlock Text="全局挂钩状态" FontSize="12" FontWeight="SemiBold" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Border x:Name="PillHookStatus" Style="{StaticResource StatusPillStyle}" HorizontalAlignment="Right">
+                                <TextBlock x:Name="LblHookBadge" Text="检测中" FontSize="10.5" FontWeight="SemiBold" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </Grid>
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBlock x:Name="LblHookStatus" Grid.Column="0" Text="正在检测..." FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                            <ui:Button x:Name="BtnHookAction" Grid.Column="1" Content="立即补装" Appearance="Caution" Padding="10,3" FontSize="12" Margin="8,0,0,0" Visibility="Collapsed" Click="BtnHookAction_Click">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="安装 / 补装全局挂钩"
+                                                       Description="向已检测到的影刀基础 Python site-packages 写入共享池启动钩子，使新建与已有应用均可复用共享依赖。"
+                                                       Note="若目录位于 Program Files 下且无写权限，会提示通过系统 UAC 提权完成。"
+                                                       NoteTone="warning" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                        </Grid>
+                        <ui:TextBlock x:Name="LblHookDetail" Grid.Row="2" Text="检查影刀基础 Python 目录..." FontSize="11" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" Margin="0,6,0,0" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
+
+                <!-- 卡片 2: 影刀运行状态 -->
+                <Border x:Name="CardProcess" Grid.Column="2" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        CornerRadius="10" Padding="13,11"
+                        BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <Border.ToolTip>
+                        <local:TooltipInfo Title="影刀运行状态安全检查"
+                                           Description="检测影刀主程序及其关联 Python 子进程是否正在运行，同时显示数据目录所在磁盘卷的文件系统类型（NTFS 才支持硬链接去重）。"
+                                           Note="执行优化、清缓存或回滚前请先退出影刀，防止文件占用导致写入中断。" />
+                    </Border.ToolTip>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" MinHeight="26" Margin="0,0,0,7">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon x:Name="IconProcessStatus" Symbol="PlugConnected24" FontSize="16" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{ui:ThemeResource SystemFillColorNeutralBrush}" />
+                                <ui:TextBlock Text="影刀运行状态" FontSize="12" FontWeight="SemiBold" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Border x:Name="PillProcessStatus" Style="{StaticResource StatusPillStyle}" HorizontalAlignment="Right">
+                                <TextBlock x:Name="LblProcessBadge" Text="检测中" FontSize="10.5" FontWeight="SemiBold" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </Grid>
+                        <ui:TextBlock x:Name="LblProcessStatus" Grid.Row="1" Text="正在检测..." FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                        <ui:TextBlock x:Name="LblProcessDetail" Grid.Row="2" Text="扫描进程与卷文件系统..." FontSize="11" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" Margin="0,6,0,0" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
+
+                <!-- 卡片 3: 后台静默自维护 -->
+                <Border x:Name="CardTask" Grid.Column="4" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        CornerRadius="10" Padding="13,11"
+                        BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <Border.ToolTip>
+                        <local:TooltipInfo Title="后台静默自维护（Windows 计划任务）"
+                                           Description="注册当前用户级计划任务 ShadowBotEnvShareSync，在指定时机无窗口静默执行环境共享去重与缓存清理。"
+                                           Note="若执行时检测到影刀正在运行会自动跳过，不会干扰正常任务。" />
+                    </Border.ToolTip>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" MinHeight="26" Margin="0,0,0,6">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:SymbolIcon Symbol="CalendarClock24" FontSize="16" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <ui:TextBlock Text="后台静默自维护" FontSize="12" FontWeight="SemiBold" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <Border x:Name="PillTaskStatus" Style="{StaticResource StatusPillStyle}" Margin="8,0,0,0">
+                                    <TextBlock x:Name="LblTaskBadge" Text="查询中" FontSize="10.5" FontWeight="SemiBold" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="TglMaintenance" HorizontalAlignment="Right" OnContent="开" OffContent="关" Click="TglMaintenance_Click">
+                                <ui:ToggleSwitch.ToolTip>
+                                    <local:TooltipInfo Title="启用 / 关闭后台静默自维护"
+                                                       Description="开启后会创建或更新 Windows 计划任务，无需管理员权限；关闭后会立即移除该计划任务。" />
+                                </ui:ToggleSwitch.ToolTip>
+                            </ui:ToggleSwitch>
+                        </Grid>
+
+                        <!-- 触发模式选择 -->
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="CmbScheduleKind" Grid.Column="0" FontSize="12" Padding="9,4" SelectedIndex="0" SelectionChanged="CmbScheduleKind_SelectionChanged">
+                                <ComboBox.ToolTip>
+                                    <local:TooltipInfo Title="选择启动时间模式"
+                                                       Description="• 开机登录时：每次登录 Windows 后自动运行一次（推荐，可配置延迟秒数）。&#x0a;• 自定义时间：按每天或每周一的指定时刻（24 小时制）定时运行。" />
+                                </ComboBox.ToolTip>
+                                <ComboBoxItem Tag="OnLogon" Content="开机登录时" />
+                                <ComboBoxItem Tag="Custom" Content="自定义时间" />
+                            </ComboBox>
+                            <ui:Button x:Name="BtnMigrateTask" Grid.Column="1" Content="切换" Appearance="Caution" Padding="10,4" FontSize="12" Margin="6,0,0,0" Visibility="Collapsed" Click="BtnMigrateTask_Click">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="迁移计划任务到当前程序"
+                                                       Description="检测到现有计划任务指向外部旧脚本或其他路径的 EXE，点击后将覆盖更新为当前 XbotDeployer.exe 执行。"
+                                                       Note="会保留你当前选择的触发模式与时间配置。"
+                                                       NoteTone="warning" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                        </Grid>
+
+                        <!-- 条件参数行: 开机延迟 / 自定义时间 -->
+                        <Grid Grid.Row="2" Margin="0,6,0,0" MinHeight="28">
+                            <StackPanel x:Name="PanelOnLogonOptions" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="登录后延迟" FontSize="11.5" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="2,0,7,0" />
+                                <ComboBox x:Name="CmbLogonDelay" Width="136" FontSize="11.5" Padding="9,3" SelectedIndex="2" SelectionChanged="CmbLogonDelay_SelectionChanged">
+                                    <ComboBox.ToolTip>
+                                        <local:TooltipInfo Title="开机登录后延迟时间"
+                                                           Description="适当延迟可避开 Windows 刚登录时的磁盘高峰，也避免与影刀自启动同时抢占资源。"
+                                                           Note="推荐保持 30 秒，若开关已开启修改后将立即生效。" />
+                                    </ComboBox.ToolTip>
+                                    <ComboBoxItem Tag="PT0S" Content="立即执行" />
+                                    <ComboBoxItem Tag="PT15S" Content="15 秒" />
+                                    <ComboBoxItem Tag="PT30S" Content="30 秒（推荐）" />
+                                    <ComboBoxItem Tag="PT1M" Content="1 分钟" />
+                                    <ComboBoxItem Tag="PT2M" Content="2 分钟" />
+                                    <ComboBoxItem Tag="PT5M" Content="5 分钟" />
+                                </ComboBox>
+                                <TextBlock Text="静默运行" FontSize="11" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" Margin="9,0,0,0" />
+                            </StackPanel>
+
+                            <StackPanel x:Name="PanelCustomOptions" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                <ComboBox x:Name="CmbCustomFreq" Width="86" FontSize="11.5" Padding="7,3" SelectedIndex="0" Margin="0,0,6,0" SelectionChanged="CustomScheduleInput_SelectionChanged">
+                                    <ComboBox.ToolTip>
+                                        <local:TooltipInfo Title="执行频率"
+                                                           Description="选择在「每天」或「每周一」的指定时刻触发后台静默自维护。" />
+                                    </ComboBox.ToolTip>
+                                    <ComboBoxItem Tag="Daily" Content="每天" />
+                                    <ComboBoxItem Tag="Weekly" Content="每周一" />
+                                </ComboBox>
+                                <ComboBox x:Name="CmbCustomHour" Width="56" FontSize="11.5" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" Padding="6,3" IsTextSearchEnabled="True" SelectionChanged="CustomScheduleInput_SelectionChanged">
+                                    <ComboBox.ToolTip>
+                                        <local:TooltipInfo Title="小时（24 小时制）"
+                                                           Description="设置自定义触发的小时（00–23），支持直接输入数字快速定位。" />
+                                    </ComboBox.ToolTip>
+                                </ComboBox>
+                                <TextBlock Text=":" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Margin="4,0" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                                <ComboBox x:Name="CmbCustomMinute" Width="56" FontSize="11.5" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" Padding="6,3" IsTextSearchEnabled="True" SelectionChanged="CustomScheduleInput_SelectionChanged">
+                                    <ComboBox.ToolTip>
+                                        <local:TooltipInfo Title="分钟"
+                                                           Description="设置自定义触发的分钟（00–59），支持直接输入数字快速定位。" />
+                                    </ComboBox.ToolTip>
+                                </ComboBox>
+                                <ui:Button x:Name="BtnApplyCustomSchedule" Content="应用" Padding="10,3" FontSize="11.5" Margin="8,0,0,0" Click="BtnApplyCustomSchedule_Click" ToolTipService.ShowOnDisabled="True">
+                                    <ui:Button.ToolTip>
+                                        <local:TooltipInfo Title="应用自定义时间"
+                                                           Description="将当前选择的频率与时刻写入 Windows 计划任务。若开关处于关闭状态，点击后会自动启用并注册。" />
+                                    </ui:Button.ToolTip>
+                                </ui:Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <ui:TextBlock x:Name="LblTaskDetail" Grid.Row="3" Text="正在查询计划任务..." FontSize="11" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 中部: 存储占用概览卡片（移除 GridStorage 固定 MinHeight，彻底杜绝末行被底部合计栏遮挡） -->
+            <Border x:Name="CardStorage" Grid.Row="1" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="10" Padding="12,10" Margin="0,0,0,8"
+                    BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,7">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:SymbolIcon Symbol="Database24" FontSize="16" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <ui:TextBlock Text="存储分布与去重概览" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource StatusPillStyle}" Margin="10,0,0,0">
+                                <ui:TextBlock x:Name="LblOverviewMeta" Text="等待扫描" FontSize="11" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </StackPanel>
+                        <ui:TextBlock x:Name="LblRootInfo" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="11" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+
+                    <DataGrid Grid.Row="1" x:Name="GridStorage" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                              ClipToBounds="True"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              CanUserReorderColumns="False" CanUserResizeRows="False" IsReadOnly="True"
+                              SelectionMode="Single" SelectionUnit="FullRow"
+                              Background="Transparent" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                              BorderThickness="1" BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}"
+                              GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{ui:ThemeResource DividerStrokeColorDefaultBrush}"
+                              HeadersVisibility="Column" RowHeaderWidth="0"
+                              ColumnHeaderStyle="{StaticResource StorageHeaderStyle}"
+                              CellStyle="{StaticResource StorageCellStyle}"
+                              RowStyle="{StaticResource StorageRowStyle}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="存储类别" Binding="{Binding CategoryName}" Width="184" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                            <DataGridTextColumn Header="文件数" Binding="{Binding FileCountText}" Width="78" HeaderStyle="{StaticResource StorageHeaderRightStyle}" ElementStyle="{StaticResource CellTextRightStyle}" />
+                            <DataGridTextColumn Header="逻辑大小" Binding="{Binding LogicalSizeText}" Width="98" HeaderStyle="{StaticResource StorageHeaderRightStyle}" ElementStyle="{StaticResource CellTextRightStyle}" />
+                            <DataGridTextColumn Header="真实 NTFS 占用" Binding="{Binding UniqueSizeText}" Width="116" HeaderStyle="{StaticResource StorageHeaderRightStyle}" ElementStyle="{StaticResource CellTextRightStyle}" />
+                            <DataGridTextColumn Header="预计可释放" Binding="{Binding SavingsText}" Width="104" HeaderStyle="{StaticResource StorageHeaderRightStyle}" ElementStyle="{StaticResource SavingsCellTextStyle}" />
+                            <DataGridTextColumn Header="说明" Binding="{Binding Note}" Width="*" MinWidth="160" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <!-- 合计栏 -->
+                    <Border Grid.Row="2" Background="{ui:ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            CornerRadius="7" Padding="12,7" Margin="0,7,0,0"
+                            BorderBrush="{ui:ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:TextBlock Text="核心环境（去重）:" FontSize="12" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,6,0" />
+                                <ui:TextBlock x:Name="LblCoreUsage" Text="—" FontSize="12" FontWeight="SemiBold" Margin="0,0,18,0" />
+                                <ui:TextBlock Text="缓存合计:" FontSize="12" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,6,0" />
+                                <ui:TextBlock x:Name="LblCacheTotal" Text="—" FontSize="12" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:TextBlock Text="预计可释放空间:" FontSize="12" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,7,0" />
+                                <Border x:Name="PillSavings" Style="{StaticResource StatusPillStyle}" Padding="10,2">
+                                    <ui:TextBlock x:Name="LblEstimatedSavings" Text="—" FontSize="13" FontWeight="SemiBold" Foreground="{ui:ThemeResource SystemFillColorSuccessBrush}" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- 冲突折叠面板 + 选项 + 操作栏 + 进度条 -->
+            <StackPanel x:Name="ControlSection" Grid.Row="2" Margin="0,0,0,8">
+                <ui:CardExpander x:Name="ExpConflicts" IsExpanded="False" ContentPadding="9" Margin="0,0,0,7">
+                    <ui:CardExpander.ToolTip>
+                        <local:TooltipInfo Title="跨应用版本冲突与保留策略"
+                                           Description="当多个应用依赖同一 Python 包但版本不同时，使用数量最多的版本进入共享池，其余少数派版本保留在各自应用本地 venv 中。"
+                                           Note="不会强制升降级任何应用的依赖版本，确保原有流程稳定运行。" />
+                    </ui:CardExpander.ToolTip>
+                    <ui:CardExpander.Icon>
+                        <ui:SymbolIcon x:Name="IconConflicts" Symbol="Layer24" Foreground="{ui:ThemeResource SystemFillColorNeutralBrush}" />
+                    </ui:CardExpander.Icon>
+                    <ui:CardExpander.Header>
+                        <ui:TextBlock x:Name="LblConflictsHeader" Text="跨应用版本冲突与本地保留策略（尚未扫描）" FontSize="13" FontWeight="SemiBold" />
+                    </ui:CardExpander.Header>
+                    <Grid MaxHeight="120">
+                        <ui:TextBlock x:Name="LblNoConflicts" Text="当前无跨应用版本冲突，所有可共享包版本一致。" FontSize="12" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" Padding="4,6" Visibility="Visible" />
+                        <DataGrid x:Name="GridConflicts" Visibility="Collapsed" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                  IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  Background="Transparent" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}"
+                                  BorderThickness="1" BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}"
+                                  GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{ui:ThemeResource DividerStrokeColorDefaultBrush}"
+                                  HeadersVisibility="Column" RowHeaderWidth="0"
+                                  ColumnHeaderStyle="{StaticResource AppDataGridHeaderStyle}"
+                                  CellStyle="{StaticResource AppDataGridCellStyle}"
+                                  RowStyle="{StaticResource ConflictRowStyle}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="标签" Binding="{Binding PyTag}" Width="72" ElementStyle="{StaticResource CellMonoLeftStyle}" />
+                                <DataGridTextColumn Header="包名" Binding="{Binding PackageName}" Width="180" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                                <DataGridTextColumn Header="版本分布（应用数）" Binding="{Binding VersionsText}" Width="*" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                                <DataGridTextColumn Header="保留策略" Binding="{Binding Strategy}" Width="240" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </ui:CardExpander>
+
+                <!-- 选项行 -->
+                <Grid Margin="2,0,2,7">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox x:Name="ChkIncludeHook" Content="补装/确保全局挂钩" IsChecked="True" Margin="0,0,18,0">
+                            <CheckBox.ToolTip>
+                                <local:TooltipInfo Title="补装 / 确保全局挂钩"
+                                                   Description="执行一键优化时顺带检查并刷新影刀基础 Python 目录中的共享池启动钩子。"
+                                                   Note="若当前账户无权限修改 Program Files 且暂不想弹出 UAC，可取消勾选。" />
+                            </CheckBox.ToolTip>
+                        </CheckBox>
+                        <CheckBox x:Name="ChkUseHardlink" Content="启用 NTFS 硬链接去重" IsChecked="True" Margin="0,0,18,0" ToolTipService.ShowOnDisabled="True">
+                            <CheckBox.ToolTip>
+                                <local:TooltipInfo Title="启用 NTFS 硬链接去重"
+                                                   Description="对不同应用的 venv* 与 xbot_extensions 目录中内容完全一致的文件创建硬链接，共享同一份磁盘块。"
+                                                   Note="单个 inode 严格限制最多 1000 条链接，仅 NTFS 卷可用。" />
+                            </CheckBox.ToolTip>
+                        </CheckBox>
+                        <CheckBox x:Name="ChkCleanCache" Content="同时清理无用缓存" IsChecked="True">
+                            <CheckBox.ToolTip>
+                                <local:TooltipInfo Title="同时清理无用缓存"
+                                                   Description="保留最新 1 个版本的活动缓存（cache\activities），并清空可自动重下的包下载缓存（cache\packages）。"
+                                                   Note="不会删除任何应用代码或已安装依赖。" />
+                            </CheckBox.ToolTip>
+                        </CheckBox>
+                    </StackPanel>
+                    <Border Style="{StaticResource StatusPillStyle}" HorizontalAlignment="Right" MaxWidth="420">
+                        <ui:TextBlock x:Name="LblStage" Text="准备就绪" FontSize="11.5" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                    </Border>
+                </Grid>
+
+                <!-- 操作按钮栏 -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <ui:Button x:Name="BtnApply" Content="一键全套优化" Appearance="Primary" FontWeight="SemiBold"
+                                   Icon="{ui:SymbolIcon Symbol=Rocket24}" Height="35" Padding="15,0" Margin="0,0,7,0" Click="BtnApply_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="一键全套优化"
+                                                   Description="按顺序执行：检查全局挂钩 → 将多数派依赖迁入 shared_venv 共享池 → NTFS 硬链接去重 → 清理旧活动与下载缓存。"
+                                                   Note="全程记录 state_manifest.json 清单，随时可通过「无损回滚」恢复。"
+                                                   NoteTone="success" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button x:Name="BtnCancel" Content="取消" Appearance="Danger" Visibility="Collapsed"
+                                   Icon="{ui:SymbolIcon Symbol=DismissCircle24}" Height="35" Padding="11,0" Margin="0,0,7,0" Click="BtnCancel_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="安全取消当前任务"
+                                                   Description="在当前原子步骤收敛后停止后续操作，避免遗留损坏的包目录或未完成的写入。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button x:Name="BtnRescan" Content="重新扫描" Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" Height="35" Padding="10,0" Margin="0,0,6,0" Click="BtnRescan_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="重新扫描环境"
+                                                   Description="重新检测全局挂钩、影刀运行进程、计划任务、5 类存储占用及跨应用版本冲突。"
+                                                   Note="纯只读操作，不会修改任何文件。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button x:Name="BtnVerify" Content="深度健康验证" Icon="{ui:SymbolIcon Symbol=DocumentCheckmark24}" Height="35" Padding="10,0" Margin="0,0,6,0" Click="BtnVerify_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="深度健康验证"
+                                                   Description="检查裸 python.exe 是否保持隔离、各应用 sys.path 优先级顺序、pip 可用性，并逐个实测常用核心模块导入是否正常。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button x:Name="BtnCleanCacheOnly" Content="单独清缓存" Icon="{ui:SymbolIcon Symbol=Broom24}" Height="35" Padding="10,0" Click="BtnCleanCacheOnly_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="单独清理影刀缓存"
+                                                   Description="仅清理旧版活动缓存（保留最新 1 个）及包下载缓存，不改动 venv* 虚拟环境与 shared_venv 共享池。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                        <ui:Button x:Name="BtnSwitchMain" Content="迁移工具" Icon="{ui:SymbolIcon Symbol=AppsList24}" Height="35" Padding="9,0" Margin="0,0,6,0" Click="BtnSwitchMain_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="切换至迁移工具窗口" Description="打开或激活独立的影刀应用迁移与部署主窗口，可与本窗口并行自由切换。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button x:Name="BtnAiSettings" Content="AI 配置" Icon="{ui:SymbolIcon Symbol=Sparkle24}" Height="35" Padding="9,0" Margin="0,0,6,0" Click="BtnAiSettings_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="自定义 AI 模型与排障 Skills"
+                                                   Description="配置多协议自定义 AI 模型接口并管理环境共享排障 Skills，用于分析挂钩、硬链接、校验或计划任务异常。"
+                                                   Note="不预置任何厂商模板，API 密钥使用本机 DPAPI 加密保存。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button x:Name="BtnRollback" Content="无损回滚" Icon="{ui:SymbolIcon Symbol=ArrowUndo24}" Height="35" Padding="10,0" Click="BtnRollback_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="无损回滚环境"
+                                                   Description="打开回滚选项，支持将单个应用或全部应用的共享依赖完整还原回本地 venv，并按需断开硬链接、卸载全局挂钩与删除共享池。"
+                                                   Note="回滚前需退出影刀客户端。"
+                                                   NoteTone="warning" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                    </StackPanel>
+                </Grid>
+
+                <ProgressBar x:Name="ProgressOp" Height="4" Minimum="0" Maximum="100" Value="0" Margin="0,7,0,0" Opacity="0.75" />
+            </StackPanel>
+
+            <!-- 底部: 统一分级终端日志 -->
+            <controls:LogConsole x:Name="CardLog" Grid.Row="3" Title="环境共享执行日志"
+                                 ClearHint="仅清除界面显示的日志记录，不会删除磁盘上的 sync.log 或任何操作清单。"
+                                 PanelExpandToggled="CardLog_PanelExpandToggled"
+                                 AiDiagnoseRequested="CardLog_AiDiagnoseRequested"
+                                 AiSettingsRequested="CardLog_AiSettingsRequested" />
+        </Grid>
+    </Grid>
+</ui:FluentWindow>

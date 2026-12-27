@@ -1,9 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -11,22 +9,101 @@ using System.Threading.Tasks;
 
 namespace XbotDeployer.Core;
 
-public sealed class ShadowBotDeployer
+public sealed class ShadowBotDeployer : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonWriteOptions = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     private readonly string _apiBaseUrl;
     private readonly HttpClient _httpClient;
+    private bool _disposed;
 
     public ShadowBotDeployer(string apiBaseUrl = "https://api.yingdao.com")
     {
         _apiBaseUrl = apiBaseUrl.TrimEnd('/');
-        _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        _httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         _httpClient.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
         _httpClient.DefaultRequestHeaders.Add("Accept", "application/json, text/plain, */*");
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _httpClient.Dispose();
+    }
+
+    private static bool TryReadIntCode(JsonElement root, out int code)
+    {
+        code = 0;
+        if (!root.TryGetProperty("code", out var cp)) return false;
+        if (cp.ValueKind == JsonValueKind.Number && cp.TryGetInt32(out code)) return true;
+        if (cp.ValueKind == JsonValueKind.String && int.TryParse(cp.GetString(), out code)) return true;
+        return false;
+    }
+
+    private static bool TryReadSuccessFlag(JsonElement root)
+    {
+        return root.TryGetProperty("success", out var sp) && sp.ValueKind == JsonValueKind.True;
+    }
+
+    private static string? TryReadStringProperty(JsonElement obj, string propertyName)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return null;
+        return obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+    }
+
+    private static async Task<(bool Success, string Message, JsonElement? Data)> ParseApiResponseAsync(
+        HttpResponseMessage resp,
+        string opName,
+        string successMessage,
+        string defaultFailMsg,
+        bool handleUnauthorized,
+        CancellationToken ct)
+    {
+        var resStr = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+
+        if (resp.IsSuccessStatusCode)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(resStr);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    return (false, $"{opName}失败: 服务端返回非预期 JSON 格式", null);
+                }
+
+                var hasCode = TryReadIntCode(root, out var code);
+                var success = TryReadSuccessFlag(root);
+                if ((hasCode && code == 200) || success)
+                {
+                    JsonElement? data = null;
+                    if (root.TryGetProperty("data", out var dp) &&
+                        dp.ValueKind != JsonValueKind.Null &&
+                        dp.ValueKind != JsonValueKind.Undefined)
+                    {
+                        data = dp.Clone();
+                    }
+                    return (true, successMessage, data);
+                }
+
+                var msg = TryReadStringProperty(root, "msg") ?? defaultFailMsg;
+                return (false, $"{opName}失败: {msg}", null);
+            }
+            catch (JsonException)
+            {
+                var preview = CommonUtil.TruncateForDisplay(resStr, 200);
+                return (false, $"{opName}返回非 JSON 数据: {preview}", null);
+            }
+        }
+
+        if (handleUnauthorized && (int)resp.StatusCode == 401)
+        {
+            return (false, $"{opName}失败: 接收方 Token 已过期，请重新登录", null);
+        }
+
+        var errPreview = CommonUtil.TruncateForDisplay(resStr, 200);
+        return (false, $"{opName}请求异常 (HTTP {(int)resp.StatusCode}): {errPreview}", null);
     }
 
     public async Task<(bool Success, string Message, JsonElement? Data)> AssignUploadUrlAsync(
@@ -34,49 +111,25 @@ public sealed class ShadowBotDeployer
         string appId,
         int version = 1,
         string appType = "app",
-        bool isBot = true)
+        bool isBot = true,
+        CancellationToken ct = default)
     {
         var url = $"{_apiBaseUrl}/api/client/app/file/assignUploadUrl";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Headers.TryAddWithoutValidation("Authorization", $"bearer {targetToken}");
         request.Headers.TryAddWithoutValidation("Xybot-Client-RequestId", Guid.NewGuid().ToString());
 
-        var payload = new
-        {
-            appId,
-            appType,
-            version,
-            isBot
-        };
-        request.Content = new StringContent(JsonSerializer.Serialize(payload, JsonWriteOptions), Encoding.UTF8, "application/json");
+        var payload = new { appId, appType, version, isBot };
+        request.Content = new StringContent(JsonSerializer.Serialize(payload, CommonUtil.JsonCompactOptions), Encoding.UTF8, "application/json");
 
         try
         {
-            var resp = await _httpClient.SendAsync(request);
-            var resStr = await resp.Content.ReadAsStringAsync();
-
-            if (resp.IsSuccessStatusCode)
-            {
-                var doc = JsonDocument.Parse(resStr);
-                var root = doc.RootElement;
-                var code = root.TryGetProperty("code", out var cp) ? cp.GetInt32() : 0;
-                var success = root.TryGetProperty("success", out var sp) && sp.GetBoolean();
-
-                if (code == 200 || success)
-                {
-                    var data = root.TryGetProperty("data", out var dp) ? dp.Clone() : default;
-                    return (true, "云存储资源分配成功", data);
-                }
-                var msg = root.TryGetProperty("msg", out var mp) ? mp.GetString() : "未知错误";
-                return (false, $"分配云存储资源失败: {msg}", null);
-            }
-
-            if ((int)resp.StatusCode == 401)
-            {
-                return (false, "分配云存储资源失败: 接收方 Token 已过期，请重新登录", null);
-            }
-
-            return (false, $"分配云存储资源失败 (HTTP {resp.StatusCode}): {resStr}", null);
+            using var resp = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+            return await ParseApiResponseAsync(resp, "分配云存储资源", "云存储资源分配成功", "未知错误", handleUnauthorized: true, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -88,7 +141,8 @@ public sealed class ShadowBotDeployer
         string uploadUrl,
         string filePath,
         string description = "文件",
-        Action<string>? progressCallback = null)
+        Action<string>? progressCallback = null,
+        CancellationToken ct = default)
     {
         if (!File.Exists(filePath))
         {
@@ -96,30 +150,35 @@ public sealed class ShadowBotDeployer
         }
 
         var fileSize = new FileInfo(filePath).Length;
-        progressCallback?.Invoke($"正在上传 {description} 至云端 ({fileSize} 字节)...");
+        progressCallback?.Invoke($"正在上传 {description} 至云端 ({CommonUtil.FormatBytes(fileSize)})...");
 
         try
         {
             using var putStream = File.OpenRead(filePath);
             using var putContent = new StreamContent(putStream);
-            using var putResponse = await _httpClient.PutAsync(uploadUrl, putContent);
+            using var putResponse = await _httpClient.PutAsync(uploadUrl, putContent, ct).ConfigureAwait(false);
             if (putResponse.IsSuccessStatusCode)
             {
                 return (true, $"{description}云端上传成功");
             }
 
-            var putError = await putResponse.Content.ReadAsStringAsync();
+            var putError = CommonUtil.TruncateForDisplay(await putResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false), 160);
 
             // Fallback try POST with a fresh stream because the PUT request consumed the first stream.
             using var postStream = File.OpenRead(filePath);
             using var postContent = new StreamContent(postStream);
-            using var postResponse = await _httpClient.PostAsync(uploadUrl, postContent);
+            using var postResponse = await _httpClient.PostAsync(uploadUrl, postContent, ct).ConfigureAwait(false);
             if (postResponse.IsSuccessStatusCode)
             {
                 return (true, $"{description}云端上传成功");
             }
 
-            return (false, $"上传失败 (PUT {putResponse.StatusCode}): {putError}");
+            var postError = CommonUtil.TruncateForDisplay(await postResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false), 160);
+            return (false, $"上传失败 (PUT {(int)putResponse.StatusCode}: {putError} | POST {(int)postResponse.StatusCode}: {postError})");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -132,19 +191,18 @@ public sealed class ShadowBotDeployer
         string appId,
         string appName,
         JsonObject pkgData,
-        string packageMd5)
+        string packageMd5,
+        CancellationToken ct = default)
     {
         var url = $"{_apiBaseUrl}/api/client/app/develop/create";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Headers.TryAddWithoutValidation("Authorization", $"bearer {targetToken}");
         request.Headers.TryAddWithoutValidation("Xybot-Client-RequestId", Guid.NewGuid().ToString());
 
-        // 对齐官方应用规范与 Xbot Deployer.exe 原生逆向协议 (VA 0x4224CB / 0x422500 - 0x423800)：
+        // 对齐官方应用规范与 Xbot Deployer.exe 原生协议：
         // 1. appPackage 仅包含核心元数据与统计信息，严禁在 appPackage 中序列化 flows / flow_groups 数组。
-        //    子流程定义完全由 package.bot 内部的 package.json 及上传的元数据 package.json 权威承载；
-        //    向 /app/develop/create 传递 flows 会触发服务端反序列化与覆写，导致云端同步时子流程丢失或变为空白。
         // 2. appType 始终为 "app"，与 assignUploadUrl 保持一致。
-        // 3. 字符使用 JsonWriteOptions (UnsafeRelaxedJsonEscaping) 原样 UTF-8 传输，杜绝 Unicode 转义 (\uXXXX) 导致的流程名或应用名乱码。
+        // 3. 字符使用 JsonCompactOptions (UnsafeRelaxedJsonEscaping) 原样 UTF-8 传输。
         var appPackage = new JsonObject
         {
             ["activities"] = new JsonArray(),
@@ -163,14 +221,14 @@ public sealed class ShadowBotDeployer
             ["elementLibraryCodes"] = new JsonArray(),
             ["enableViewSource"] = "false",
             ["externalDependencies"] = pkgData["external_dependencies"] != null
-                ? JsonNode.Parse(pkgData["external_dependencies"]!.ToJsonString(JsonWriteOptions))
+                ? JsonNode.Parse(pkgData["external_dependencies"]!.ToJsonString(CommonUtil.JsonCompactOptions))
                 : new JsonArray(),
             ["instruction"] = "",
             ["internalDependencies"] = pkgData["internaldependencies"] != null
-                ? JsonNode.Parse(pkgData["internaldependencies"]!.ToJsonString(JsonWriteOptions))
+                ? JsonNode.Parse(pkgData["internaldependencies"]!.ToJsonString(CommonUtil.JsonCompactOptions))
                 : new JsonArray(),
             ["internalautodependencies"] = pkgData["internalautodependencies"] != null
-                ? JsonNode.Parse(pkgData["internalautodependencies"]!.ToJsonString(JsonWriteOptions))
+                ? JsonNode.Parse(pkgData["internalautodependencies"]!.ToJsonString(CommonUtil.JsonCompactOptions))
                 : new JsonArray(),
             ["ipaasDependencies"] = new JsonArray(),
             ["name"] = appName,
@@ -196,31 +254,16 @@ public sealed class ShadowBotDeployer
             ["packageMd5"] = packageMd5
         };
 
-        request.Content = new StringContent(payload.ToJsonString(JsonWriteOptions), Encoding.UTF8, "application/json");
+        request.Content = new StringContent(payload.ToJsonString(CommonUtil.JsonCompactOptions), Encoding.UTF8, "application/json");
 
         try
         {
-            var resp = await _httpClient.SendAsync(request);
-            var resStr = await resp.Content.ReadAsStringAsync();
-
-            if (resp.IsSuccessStatusCode)
-            {
-                var doc = JsonDocument.Parse(resStr);
-                var root = doc.RootElement;
-                var code = root.TryGetProperty("code", out var cp) ? cp.GetInt32() : 0;
-                var success = root.TryGetProperty("success", out var sp) && sp.GetBoolean();
-
-                if (code == 200 || success)
-                {
-                    var data = root.TryGetProperty("data", out var dp) ? dp.Clone() : default;
-                    return (true, "接收方账号应用同步创建成功", data);
-                }
-
-                var msg = root.TryGetProperty("msg", out var mp) ? mp.GetString() : "创建应用失败";
-                return (false, $"创建应用失败: {msg}", null);
-            }
-
-            return (false, $"创建应用请求异常 (HTTP {resp.StatusCode}): {resStr}", null);
+            using var resp = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+            return await ParseApiResponseAsync(resp, "创建应用", "接收方账号应用同步创建成功", "创建应用失败", handleUnauthorized: true, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -228,7 +271,7 @@ public sealed class ShadowBotDeployer
         }
     }
 
-    public async Task<bool> SaveDevelopTimeAsync(string targetToken, string appId)
+    public async Task<bool> SaveDevelopTimeAsync(string targetToken, string appId, CancellationToken ct = default)
     {
         var url = $"{_apiBaseUrl}/api/client/app/developInfo/developTime/save";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
@@ -241,12 +284,21 @@ public sealed class ShadowBotDeployer
             startTime = (now - TimeSpan.FromMinutes(2)).ToString("yyyy-MM-dd HH:mm:ss"),
             endTime = now.ToString("yyyy-MM-dd HH:mm:ss")
         };
-        request.Content = new StringContent(JsonSerializer.Serialize(payload, JsonWriteOptions), Encoding.UTF8, "application/json");
+        request.Content = new StringContent(JsonSerializer.Serialize(payload, CommonUtil.JsonCompactOptions), Encoding.UTF8, "application/json");
 
         try
         {
-            await _httpClient.SendAsync(request);
-            return true;
+            using var resp = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return false;
+            var resStr = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(resStr)) return true;
+            using var doc = JsonDocument.Parse(resStr);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            return (TryReadIntCode(doc.RootElement, out var code) && code == 200) || TryReadSuccessFlag(doc.RootElement);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -254,7 +306,7 @@ public sealed class ShadowBotDeployer
         }
     }
 
-    public async Task<bool> VerifyAppInTargetListAsync(string targetToken, string appId)
+    public async Task<bool> VerifyAppInTargetListAsync(string targetToken, string appId, CancellationToken ct = default)
     {
         var url = $"{_apiBaseUrl}/api/client/app/develop/list";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
@@ -268,27 +320,31 @@ public sealed class ShadowBotDeployer
             pageType = "1",
             sortBy = "4"
         };
-        request.Content = new StringContent(JsonSerializer.Serialize(payload, JsonWriteOptions), Encoding.UTF8, "application/json");
+        request.Content = new StringContent(JsonSerializer.Serialize(payload, CommonUtil.JsonCompactOptions), Encoding.UTF8, "application/json");
 
         try
         {
-            var resp = await _httpClient.SendAsync(request);
-            if (resp.IsSuccessStatusCode)
+            using var resp = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return false;
+            var resStr = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(resStr);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("data", out var dataArr) &&
+                dataArr.ValueKind == JsonValueKind.Array)
             {
-                var resStr = await resp.Content.ReadAsStringAsync();
-                var doc = JsonDocument.Parse(resStr);
-                if (doc.RootElement.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array)
+                foreach (var item in dataArr.EnumerateArray())
                 {
-                    foreach (var item in dataArr.EnumerateArray())
+                    if (string.Equals(TryReadStringProperty(item, "appId"), appId, StringComparison.Ordinal))
                     {
-                        if (item.TryGetProperty("appId", out var idProp) && idProp.GetString() == appId)
-                        {
-                            return true;
-                        }
+                        return true;
                     }
                 }
             }
             return false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -299,41 +355,26 @@ public sealed class ShadowBotDeployer
     public async Task<(bool Success, string Message)> PublishAppCloudAsync(
         string targetToken,
         string appId,
-        string versionLog = "版本更新")
+        string versionLog = "版本更新",
+        CancellationToken ct = default)
     {
         var url = $"{_apiBaseUrl}/api/client/publish/publish";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Headers.TryAddWithoutValidation("Authorization", $"bearer {targetToken}");
         request.Headers.TryAddWithoutValidation("Xybot-Client-RequestId", Guid.NewGuid().ToString());
 
-        var payload = new
-        {
-            appId,
-            versionLog
-        };
-        request.Content = new StringContent(JsonSerializer.Serialize(payload, JsonWriteOptions), Encoding.UTF8, "application/json");
+        var payload = new { appId, versionLog };
+        request.Content = new StringContent(JsonSerializer.Serialize(payload, CommonUtil.JsonCompactOptions), Encoding.UTF8, "application/json");
 
         try
         {
-            var resp = await _httpClient.SendAsync(request);
-            var resStr = await resp.Content.ReadAsStringAsync();
-
-            if (resp.IsSuccessStatusCode)
-            {
-                var doc = JsonDocument.Parse(resStr);
-                var root = doc.RootElement;
-                var code = root.TryGetProperty("code", out var cp) ? cp.GetInt32() : 0;
-                var success = root.TryGetProperty("success", out var sp) && sp.GetBoolean();
-
-                if (code == 200 || success)
-                {
-                    return (true, "云端应用发版成功");
-                }
-                var msg = root.TryGetProperty("msg", out var mp) ? mp.GetString() : "发版失败";
-                return (false, $"云端应用发版失败: {msg}");
-            }
-
-            return (false, $"云端应用发版请求异常 (HTTP {resp.StatusCode}): {resStr}");
+            using var resp = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+            var (ok, msg, _) = await ParseApiResponseAsync(resp, "云端应用发版", "云端应用发版成功", "发版失败", handleUnauthorized: true, ct).ConfigureAwait(false);
+            return (ok, msg);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -347,11 +388,13 @@ public sealed class ShadowBotDeployer
         string? newAppName = null,
         bool encryptPython = false,
         bool autoPublish = true,
-        Action<string>? logCallback = null)
+        Action<string>? logCallback = null,
+        CancellationToken ct = default)
     {
         string? zipPath = null;
         try
         {
+            ct.ThrowIfCancellationRequested();
             var freshUuid = Guid.NewGuid().ToString();
             var appDisplayName = newAppName ?? Path.GetFileName(robotDir);
 
@@ -360,12 +403,14 @@ public sealed class ShadowBotDeployer
                 robotDir: robotDir,
                 newAppName: newAppName,
                 newUuid: freshUuid,
-                encryptPython: encryptPython
+                encryptPython: encryptPython,
+                logCallback: logCallback,
+                ct: ct
             );
             zipPath = builtZip;
 
             var zipSize = new FileInfo(zipPath).Length;
-            logCallback?.Invoke($"[SUCCESS] 打包完成 | 包大小: {zipSize} 字节 | MD5: {pkgMd5}");
+            logCallback?.Invoke($"[SUCCESS] 打包完成 | 包大小: {CommonUtil.FormatBytes(zipSize)} | MD5: {pkgMd5}");
 
             var robotType = pkgData["robot_type"]?.ToString() ?? "app";
             var typeDesc = robotType == "activity" ? "指令集" : "应用包";
@@ -377,15 +422,17 @@ public sealed class ShadowBotDeployer
                 appId: freshUuid,
                 version: 1,
                 appType: "app",
-                isBot: true
-            );
-            if (!okBot || resDataBot == null)
+                isBot: true,
+                ct: ct
+            ).ConfigureAwait(false);
+            if (!okBot || resDataBot is not { ValueKind: JsonValueKind.Object } botDataObj)
             {
-                logCallback?.Invoke($"[ERROR] {msgBot}");
-                return (false, msgBot);
+                var err = okBot ? "云存储返回数据结构异常 (package.bot)" : msgBot;
+                logCallback?.Invoke($"[ERROR] {err}");
+                return (false, err);
             }
 
-            var uploadBotUrl = resDataBot.Value.TryGetProperty("uploadUrl", out var ub) ? ub.GetString() : null;
+            var uploadBotUrl = TryReadStringProperty(botDataObj, "uploadUrl");
             if (string.IsNullOrEmpty(uploadBotUrl))
             {
                 var err = "云存储返回信息缺少 uploadUrl (package.bot)";
@@ -394,7 +441,7 @@ public sealed class ShadowBotDeployer
             }
 
             // 2. Upload package.bot
-            var (upOkBot, upMsgBot) = await UploadFileToCloudAsync(uploadBotUrl, zipPath, $"{typeDesc} (package.bot)", logCallback);
+            var (upOkBot, upMsgBot) = await UploadFileToCloudAsync(uploadBotUrl, zipPath, $"{typeDesc} (package.bot)", logCallback, ct).ConfigureAwait(false);
             if (!upOkBot)
             {
                 logCallback?.Invoke($"[ERROR] {upMsgBot}");
@@ -402,22 +449,24 @@ public sealed class ShadowBotDeployer
             }
 
             // 3. Assign upload URL for package.json
-            logCallback?.Invoke($"[INFO] 正在申请元数据云存储资源 (package.json)...");
+            logCallback?.Invoke("[INFO] 正在申请元数据云存储资源 (package.json)...");
             var (okJson, msgJson, resDataJson) = await AssignUploadUrlAsync(
                 targetToken: targetToken,
                 appId: freshUuid,
                 version: 1,
                 appType: "app",
-                isBot: false
-            );
-            if (!okJson || resDataJson == null)
+                isBot: false,
+                ct: ct
+            ).ConfigureAwait(false);
+            if (!okJson || resDataJson is not { ValueKind: JsonValueKind.Object } jsonDataObj)
             {
-                logCallback?.Invoke($"[ERROR] {msgJson}");
-                return (false, msgJson);
+                var err = okJson ? "云存储返回数据结构异常 (package.json)" : msgJson;
+                logCallback?.Invoke($"[ERROR] {err}");
+                return (false, err);
             }
 
-            var uploadJsonUrl = resDataJson.Value.TryGetProperty("uploadUrl", out var uj) ? uj.GetString() : null;
-            var jsonFileKeyMd5 = resDataJson.Value.TryGetProperty("fileKeyMd5", out var jm) ? jm.GetString() : null;
+            var uploadJsonUrl = TryReadStringProperty(jsonDataObj, "uploadUrl");
+            var jsonFileKeyMd5 = TryReadStringProperty(jsonDataObj, "fileKeyMd5");
             if (string.IsNullOrEmpty(uploadJsonUrl) || string.IsNullOrEmpty(jsonFileKeyMd5))
             {
                 var err = "云存储返回信息缺少 uploadUrl 或 fileKeyMd5 (package.json)";
@@ -426,7 +475,7 @@ public sealed class ShadowBotDeployer
             }
 
             // 4. Upload package.json
-            var (upOkJson, upMsgJson) = await UploadFileToCloudAsync(uploadJsonUrl, pkgJsonPath, "元数据 (package.json)", logCallback);
+            var (upOkJson, upMsgJson) = await UploadFileToCloudAsync(uploadJsonUrl, pkgJsonPath, "元数据 (package.json)", logCallback, ct).ConfigureAwait(false);
             if (!upOkJson)
             {
                 logCallback?.Invoke($"[ERROR] {upMsgJson}");
@@ -440,8 +489,9 @@ public sealed class ShadowBotDeployer
                 appId: freshUuid,
                 appName: pkgData["name"]?.ToString() ?? appDisplayName,
                 pkgData: pkgData,
-                packageMd5: jsonFileKeyMd5
-            );
+                packageMd5: jsonFileKeyMd5,
+                ct: ct
+            ).ConfigureAwait(false);
             if (!createOk)
             {
                 logCallback?.Invoke($"[ERROR] {createMsg}");
@@ -449,13 +499,13 @@ public sealed class ShadowBotDeployer
             }
 
             // 6. Save develop time
-            await SaveDevelopTimeAsync(targetToken, freshUuid);
+            await SaveDevelopTimeAsync(targetToken, freshUuid, ct).ConfigureAwait(false);
 
             // 7. Auto publish if requested
             if (autoPublish)
             {
                 logCallback?.Invoke("[INFO] 正在为目标账号下的新应用执行自动发版...");
-                var (pubOk, pubMsg) = await PublishAppCloudAsync(targetToken, freshUuid, "迁移自动发版");
+                var (pubOk, pubMsg) = await PublishAppCloudAsync(targetToken, freshUuid, "迁移自动发版", ct).ConfigureAwait(false);
                 if (pubOk)
                 {
                     logCallback?.Invoke("[SUCCESS] 目标云端应用发版成功，接收端已支持实时运行与更新。");
@@ -467,8 +517,8 @@ public sealed class ShadowBotDeployer
             }
 
             // 8. Verify presence in cloud list
-            await Task.Delay(500);
-            var verified = await VerifyAppInTargetListAsync(targetToken, freshUuid);
+            await Task.Delay(500, ct).ConfigureAwait(false);
+            var verified = await VerifyAppInTargetListAsync(targetToken, freshUuid, ct).ConfigureAwait(false);
             if (verified)
             {
                 logCallback?.Invoke("[SUCCESS] 目标云端应用列表校验通过，应用已就绪。");
@@ -482,6 +532,11 @@ public sealed class ShadowBotDeployer
             logCallback?.Invoke($"[SUCCESS] {finalMsg}");
             return (true, finalMsg);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            logCallback?.Invoke("[WARN] 迁移已取消。");
+            return (false, "已取消");
+        }
         catch (Exception ex)
         {
             var err = $"应用打包或迁移失败: {ex.Message}";
@@ -490,7 +545,7 @@ public sealed class ShadowBotDeployer
         }
         finally
         {
-            if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))
+            if (!string.IsNullOrEmpty(zipPath))
             {
                 try
                 {

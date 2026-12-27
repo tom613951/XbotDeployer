@@ -2,9 +2,12 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:local="clr-namespace:XbotDeployer"
         Title="常用接收人管理"
-        Height="520" Width="720"
-        WindowStartupLocation="CenterOwner"
+        Height="540" Width="740"
+        MinHeight="460" MinWidth="640"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="True"
         WindowBackdropType="Mica"
         ExtendsContentIntoTitleBar="True">
 
@@ -15,7 +18,7 @@
         </Grid.RowDefinitions>
 
         <!-- 标题栏区域 -->
-        <ui:TitleBar Grid.Row="0" Title="常用接收人管理" ShowMaximize="False" ShowMinimize="False">
+        <ui:TitleBar Grid.Row="0" Title="常用接收人管理" ShowMaximize="False" ShowMinimize="True">
             <ui:TitleBar.Icon>
                 <ui:ImageIcon Source="pack://application:,,,/Assets/app.ico" />
             </ui:TitleBar.Icon>
@@ -28,61 +31,108 @@
             </Grid.RowDefinitions>
 
             <!-- 表格区 -->
-            <Border Grid.Row="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    CornerRadius="8" Padding="12" Margin="0,0,0,12"
+            <Border x:Name="CardList" Grid.Row="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="10" Padding="13" Margin="0,0,0,12"
                     BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <ui:TextBlock Grid.Row="0" Text="已保存的接收人列表" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,9">
+                        <ui:SymbolIcon Symbol="People24" FontSize="16" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                        <ui:TextBlock Text="已保存的接收人列表" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
                     <DataGrid Grid.Row="1" x:Name="GridContacts" AutoGenerateColumns="False" CanUserAddRows="False"
                               IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow"
+                              CanUserResizeRows="False"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                               BorderThickness="1" BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}"
-                              Background="Transparent" RowHeaderWidth="0" SelectionChanged="GridContacts_SelectionChanged">
+                              GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{ui:ThemeResource DividerStrokeColorDefaultBrush}"
+                              Background="Transparent" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" RowHeaderWidth="0"
+                              ColumnHeaderStyle="{StaticResource AppDataGridHeaderStyle}"
+                              CellStyle="{StaticResource AppDataGridCellStyle}"
+                              RowStyle="{StaticResource AppDataGridRowStyle}"
+                              SelectionChanged="GridContacts_SelectionChanged">
+                        <DataGrid.ToolTip>
+                            <local:TooltipInfo Title="常用接收人列表" Description="单击任意记录可将账号、密码与备注回填到下方编辑区，便于修改或删除。" />
+                        </DataGrid.ToolTip>
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="影刀账号" Binding="{Binding Username}" Width="*" />
-                            <DataGridTextColumn Header="备注 / 姓名" Binding="{Binding Remark}" Width="150" />
-                            <DataGridTextColumn Header="添加时间" Binding="{Binding CreatedAt}" Width="160" />
+                            <DataGridTextColumn Header="影刀账号" Binding="{Binding Username}" Width="*" MinWidth="160" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                            <DataGridTextColumn Header="备注 / 姓名" Binding="{Binding Remark}" Width="165" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                            <DataGridTextColumn Header="添加时间" Binding="{Binding CreatedAt}" Width="170" ElementStyle="{StaticResource CellMonoLeftStyle}" />
                         </DataGrid.Columns>
                     </DataGrid>
+                    <StackPanel x:Name="EmptyContactsOverlay" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Visibility="Collapsed" IsHitTestVisible="False">
+                        <ui:SymbolIcon Symbol="People24" FontSize="28" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                        <ui:TextBlock Text="暂无已保存的常用接收人" FontSize="13" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                        <ui:TextBlock Text="在下方输入账号与密码后点击「保存 / 更新」即可添加" FontSize="11.5" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                    </StackPanel>
                 </Grid>
             </Border>
 
             <!-- 编辑区 -->
-            <Border Grid.Row="1" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    CornerRadius="8" Padding="12"
+            <Border x:Name="CardEdit" Grid.Row="1" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="10" Padding="13"
                     BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <StackPanel>
-                    <Grid Margin="0,0,0,8">
+                    <Grid Margin="0,0,0,9">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <ui:TextBlock Grid.Column="0" Text="账号:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <ui:TextBox Grid.Column="1" x:Name="TxtUser" PlaceholderText="手机号 / 用户名" Margin="0,0,12,0" />
+                        <ui:TextBlock Grid.Column="0" Text="账号" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ui:TextBox Grid.Column="1" x:Name="TxtUser" PlaceholderText="手机号 / 用户名" Margin="0,0,14,0">
+                            <ui:TextBox.ToolTip>
+                                <local:TooltipInfo Title="接收人影刀账号" Description="输入影刀登录手机号或用户名，保存时若账号已存在将自动更新记录。" />
+                            </ui:TextBox.ToolTip>
+                        </ui:TextBox>
 
-                        <ui:TextBlock Grid.Column="2" Text="密码:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <ui:PasswordBox Grid.Column="3" x:Name="TxtPwd" PlaceholderText="接收方密码" />
+                        <ui:TextBlock Grid.Column="2" Text="密码" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ui:PasswordBox Grid.Column="3" x:Name="TxtPwd" PlaceholderText="接收方密码">
+                            <ui:PasswordBox.ToolTip>
+                                <local:TooltipInfo Title="接收人登录密码" Description="保存至本地 %APPDATA% 的 SQLite 数据库，方便后续一键填充。" />
+                            </ui:PasswordBox.ToolTip>
+                        </ui:PasswordBox>
                     </Grid>
 
-                    <Grid Margin="0,0,0,8">
+                    <Grid Margin="0,0,0,11">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <ui:TextBlock Grid.Column="0" Text="备注:" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <ui:TextBox Grid.Column="1" x:Name="TxtRemark" PlaceholderText="如: 客户A / 测试账号" />
+                        <ui:TextBlock Grid.Column="0" Text="备注" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ui:TextBox Grid.Column="1" x:Name="TxtRemark" PlaceholderText="如: 客户A / 测试账号">
+                            <ui:TextBox.ToolTip>
+                                <local:TooltipInfo Title="备注 / 姓名" Description="填写便于区分的客户名称或用途说明，会显示在主窗口的常用联系人下拉列表中。" />
+                            </ui:TextBox.ToolTip>
+                        </ui:TextBox>
                     </Grid>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <ui:Button Content="保存 / 更新" Appearance="Primary" Icon="{ui:SymbolIcon Symbol=Save24}" Click="BtnSave_Click" Margin="0,0,8,0" />
-                        <ui:Button Content="删除选中" Icon="{ui:SymbolIcon Symbol=Delete24}" Click="BtnDelete_Click" Margin="0,0,8,0" />
-                        <ui:Button Content="清空输入" Click="BtnClear_Click" Margin="0,0,8,0" />
-                        <ui:Button Content="关闭" Click="BtnClose_Click" />
+                        <ui:Button Content="保存 / 更新" Appearance="Primary" IsDefault="True" Icon="{ui:SymbolIcon Symbol=Save24}" Click="BtnSave_Click" Margin="0,0,8,0">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="保存联系人" Description="新增记录或更新同名账号的密码与备注信息。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button Content="删除选中" Icon="{ui:SymbolIcon Symbol=Delete24}" Click="BtnDelete_Click" Margin="0,0,8,0">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="删除选中联系人" Description="经确认后从本地数据库中永久移除列表中当前选中的联系人。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button Content="清空输入" Click="BtnClear_Click" Margin="0,0,8,0">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="清空编辑框" Description="清除当前输入的账号、密码与备注文字，不会删除已保存的联系人。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
+                        <ui:Button Content="关闭" IsCancel="True" Click="BtnClose_Click">
+                            <ui:Button.ToolTip>
+                                <local:TooltipInfo Title="关闭窗口" Description="返回主窗口并自动刷新常用联系人下拉列表。" />
+                            </ui:Button.ToolTip>
+                        </ui:Button>
                     </StackPanel>
                 </StackPanel>
             </Border>

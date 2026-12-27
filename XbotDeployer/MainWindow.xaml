@@ -4,12 +4,16 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:local="clr-namespace:XbotDeployer"
+        xmlns:controls="clr-namespace:XbotDeployer.Controls"
         mc:Ignorable="d"
         Title="XbotDeployer - 影刀应用一键迁移与部署工具"
-        Height="780" Width="1180"
+        Height="790" Width="1240"
+        MinHeight="620" MinWidth="960"
         WindowStartupLocation="CenterScreen"
         WindowBackdropType="Mica"
-        ExtendsContentIntoTitleBar="True">
+        ExtendsContentIntoTitleBar="True"
+        SizeChanged="MainWindow_SizeChanged">
 
     <Grid>
         <Grid.RowDefinitions>
@@ -31,302 +35,420 @@
             </Grid.RowDefinitions>
 
             <!-- 顶部工具栏 -->
-            <Border Grid.Row="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
-                CornerRadius="8" Padding="12,8" Margin="0,0,0,12"
-                BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="340" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <ui:TextBlock Grid.Column="0" Text="当前影刀用户:" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold" />
-                <ComboBox Grid.Column="1" x:Name="CmbUsers" SelectionChanged="CmbUsers_SelectionChanged"
-                          DisplayMemberPath="DisplayLabel" Margin="0,0,12,0" />
-                
-                <ui:Button x:Name="BtnRefresh" Grid.Column="2" Content="刷新列表" Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" Click="BtnRefresh_Click" Margin="0,0,8,0" />
-                <ui:Button x:Name="BtnCleanCache" Grid.Column="3" Content="清理缓存" Icon="{ui:SymbolIcon Symbol=Broom24}" Click="BtnCleanCache_Click" Margin="0,0,8,0" />
-
-                <ui:TextBlock Grid.Column="5" x:Name="LblAppSummary" Text="共 0 个应用" VerticalAlignment="Center" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
-            </Grid>
-        </Border>
-
-        <!-- 主操作区: 左右分栏 -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="3*" MinWidth="480" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="2*" MinWidth="380" />
-            </Grid.ColumnDefinitions>
-
-            <!-- 左侧: 本地应用列表 -->
-            <Border Grid.Column="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    CornerRadius="8" Padding="12"
+            <Border x:Name="CardToolbar" Grid.Row="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    CornerRadius="10" Padding="13,9" Margin="0,0,0,12"
                     BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="185" MaxWidth="360" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="0.2*" MinWidth="6" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                    <!-- 搜索框 -->
-                    <Grid Grid.Row="0" Margin="0,0,0,10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <ui:TextBlock Grid.Column="0" Text="本地应用列表" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0" />
-                        <ui:TextBox Grid.Column="1" x:Name="TxtSearch" PlaceholderText="输入应用名称或 UUID 快速过滤..." TextChanged="TxtSearch_TextChanged" ClearButtonEnabled="True" />
-                    </Grid>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <ui:SymbolIcon Symbol="Person24" FontSize="16" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                        <ui:TextBlock Text="当前影刀用户" VerticalAlignment="Center" FontWeight="SemiBold" />
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" x:Name="CmbUsers" SelectionChanged="CmbUsers_SelectionChanged"
+                              DisplayMemberPath="DisplayLabel" Margin="0,0,12,0">
+                        <ComboBox.ToolTip>
+                            <local:TooltipInfo Title="切换当前影刀账号"
+                                               Description="从本机检测到的 ShadowBot 用户数据目录中切换账号，下方列表将同步展示该账号下的本地应用。" />
+                        </ComboBox.ToolTip>
+                    </ComboBox>
 
-                    <!-- 应用表格 -->
-                    <DataGrid Grid.Row="1" x:Name="GridApps" AutoGenerateColumns="False" CanUserAddRows="False"
-                              HeadersVisibility="Column" SelectionMode="Extended" SelectionUnit="FullRow"
-                              BorderThickness="1" BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}"
-                              Background="Transparent" RowHeaderWidth="0" MouseDoubleClick="GridApps_MouseDoubleClick"
-                              ContextMenuOpening="GridApps_ContextMenuOpening">
-                        <DataGrid.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="重命名应用" Click="MenuItem_Rename_Click">
-                                    <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="Edit24" />
-                                    </MenuItem.Icon>
-                                </MenuItem>
-                                <MenuItem Header="发版" Click="MenuItem_Publish_Click">
-                                    <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="Send24" Foreground="{ui:ThemeResource SystemAccentColor}" />
-                                    </MenuItem.Icon>
-                                </MenuItem>
-                                <MenuItem Header="删除应用" Click="MenuItem_Delete_Click">
-                                    <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="Delete24" Foreground="#E05555" />
-                                    </MenuItem.Icon>
-                                </MenuItem>
-                                <Separator />
-                                <MenuItem Header="打开所在文件夹" Click="MenuItem_OpenFolder_Click">
-                                    <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="FolderOpen24" />
-                                    </MenuItem.Icon>
-                                </MenuItem>
-                                <MenuItem Header="查看应用详情" Click="MenuItem_Detail_Click">
-                                    <MenuItem.Icon>
-                                        <ui:SymbolIcon Symbol="Info24" />
-                                    </MenuItem.Icon>
-                                </MenuItem>
-                            </ContextMenu>
-                        </DataGrid.ContextMenu>
-                        <DataGrid.RowStyle>
-                            <Style TargetType="DataGridRow">
-                                <Setter Property="Margin" Value="0,1" />
-                                <Setter Property="Background" Value="Transparent" />
-                                <Setter Property="BorderThickness" Value="0" />
-                                <Setter Property="SnapsToDevicePixels" Value="True" />
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="DataGridRow">
-                                            <Border Name="DGR_Border" Background="{TemplateBinding Background}"
-                                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                                    CornerRadius="4" SnapsToDevicePixels="True">
-                                                <Grid>
-                                                    <DataGridCellsPresenter ItemsPanel="{TemplateBinding ItemsPanel}"
-                                                                            SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
-                                                    <Rectangle Name="ActiveIndicator" Width="3" Height="16"
-                                                               HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                               Fill="{DynamicResource ListViewItemPillFillBrush}"
-                                                               RadiusX="1.5" RadiusY="1.5" Opacity="0" />
-                                                </Grid>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsSelected" Value="True">
-                                                    <Setter TargetName="ActiveIndicator" Property="Opacity" Value="1" />
-                                                    <Setter TargetName="DGR_Border" Property="Background" Value="{DynamicResource ListViewItemBackgroundPointerOver}" />
-                                                </Trigger>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="DGR_Border" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </DataGrid.RowStyle>
-                        <DataGrid.Columns>
-                            <DataGridTemplateColumn Width="46" CanUserResize="False" CanUserSort="False">
-                                <DataGridTemplateColumn.HeaderStyle>
-                                    <Style TargetType="DataGridColumnHeader">
-                                        <Setter Property="Background" Value="Transparent" />
-                                        <Setter Property="BorderThickness" Value="0" />
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="DataGridColumnHeader">
-                                                    <Border Background="Transparent" Padding="0">
-                                                        <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" />
-                                                    </Border>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </Style>
-                                </DataGridTemplateColumn.HeaderStyle>
-                                <DataGridTemplateColumn.CellStyle>
-                                    <Style TargetType="DataGridCell">
-                                        <Setter Property="Background" Value="Transparent" />
-                                        <Setter Property="BorderThickness" Value="0" />
-                                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="DataGridCell">
-                                                    <Border Background="Transparent" Padding="0">
-                                                        <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" />
-                                                    </Border>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </Style>
-                                </DataGridTemplateColumn.CellStyle>
-                                <DataGridTemplateColumn.Header>
-                                    <CheckBox x:Name="ChkSelectAllHeader" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                              Margin="0" Padding="0" Click="ChkSelectAllHeader_Click" ToolTip="全选 / 全不选" />
-                                </DataGridTemplateColumn.Header>
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0" Padding="0"
-                                                  Click="ChkAppItem_Click" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="应用名称" Binding="{Binding Name}" Width="*" />
-                            <DataGridTextColumn Header="修改时间" Binding="{Binding MtimeStr}" Width="150" />
-                            <DataGridTextColumn Header="大小" Binding="{Binding SizeStr}" Width="80" />
-                            <DataGridTextColumn Header="流数量" Binding="{Binding FlowCount}" Width="65" />
-                            <DataGridTextColumn Header="UUID" Binding="{Binding Uuid}" Width="110" />
-                        </DataGrid.Columns>
-                    </DataGrid>
+                    <ui:Button x:Name="BtnRefresh" Grid.Column="2" Content="刷新列表" Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" Click="BtnRefresh_Click" Margin="0,0,8,0">
+                        <ui:Button.ToolTip>
+                            <local:TooltipInfo Title="刷新账号与应用列表"
+                                               Description="重新扫描本机 ShadowBot 用户目录与全部本地应用元数据（修改时间、大小、流程数量）。"
+                                               Note="纯只读操作，不会改动任何应用文件。" />
+                        </ui:Button.ToolTip>
+                    </ui:Button>
+                    <ui:Button x:Name="BtnCleanCache" Grid.Column="3" Content="清理缓存" Icon="{ui:SymbolIcon Symbol=Broom24}" Click="BtnCleanCache_Click" Margin="0,0,8,0">
+                        <ui:Button.ToolTip>
+                            <local:TooltipInfo Title="清理工具临时打包缓存"
+                                               Description="删除本工具运行过程中产生在系统临时目录（%TEMP%\xbot_*）的临时导出与打包文件。"
+                                               Note="如需清理影刀自身的活动缓存与包下载缓存，请点击右侧「环境共享」。" />
+                        </ui:Button.ToolTip>
+                    </ui:Button>
+                    <ui:Button x:Name="BtnEnvShare" Grid.Column="4" AutomationProperties.Name="环境共享" Icon="{ui:SymbolIcon Symbol=FolderSync24}" Click="BtnEnvShare_Click" Margin="0,0,8,0">
+                        <ui:Button.ToolTip>
+                            <local:TooltipInfo Title="环境共享与存储优化"
+                                               Description="管理多应用 shared_venv 共享依赖池、NTFS 硬链接去重、影刀缓存清理、深度健康验证与后台自维护计划任务。"
+                                               Note="右上角状态点会实时指示全局挂钩状态。" />
+                        </ui:Button.ToolTip>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="环境共享" VerticalAlignment="Center" />
+                            <Ellipse x:Name="DotHookStatus" Width="7" Height="7" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                        </StackPanel>
+                    </ui:Button>
+                    <ui:Button x:Name="BtnAiSettings" Grid.Column="5" Content="AI 配置" Icon="{ui:SymbolIcon Symbol=Sparkle24}" Click="BtnAiSettings_Click" Margin="0,0,8,0">
+                        <ui:Button.ToolTip>
+                            <local:TooltipInfo Title="自定义 AI 模型与排障 Skills"
+                                               Description="配置您自己的多协议大模型接口（支持 OpenAI Chat Completions / OpenAI Responses / Anthropic Messages / Gemini API）并管理本地排障 Skills 知识库。"
+                                               Note="不预置任何厂商模板，API 密钥通过本机 Windows DPAPI 加密存储。" />
+                        </ui:Button.ToolTip>
+                    </ui:Button>
 
-                    <!-- 左侧底部操作栏 -->
-                    <Grid Grid.Row="2" Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <ui:Button x:Name="BtnSelectAll" Grid.Column="0" Content="全选" Click="BtnSelectAll_Click" Margin="0,0,6,0" />
-                        <ui:Button x:Name="BtnInvertSelection" Grid.Column="1" Content="反选" Click="BtnInvertSelection_Click" Margin="0,0,6,0" />
-                        <ui:Button x:Name="BtnPublishSelected" Grid.Column="2" Content="发版选中" Icon="{ui:SymbolIcon Symbol=Send24}" Click="BtnPublishSelected_Click" Margin="8,0,0,0" ToolTip="在本地影刀中一键发版选中的应用" />
-                        <ui:Button x:Name="BtnExportZip" Grid.Column="4" Content="导出选中应用为 Zip 备份" Icon="{ui:SymbolIcon Symbol=FolderZip24}" Click="BtnExportZip_Click" />
-                    </Grid>
+                    <Border x:Name="PillAppSummary" Grid.Column="7" Style="{StaticResource StatusPillStyle}" Padding="11,4">
+                        <Border.ToolTip>
+                            <local:TooltipInfo Title="应用统计摘要"
+                                               Description="显示当前账号的应用总数、搜索过滤后的可见数量，以及已勾选待导出/发版/迁移的数量。" />
+                        </Border.ToolTip>
+                        <ui:TextBlock x:Name="LblAppSummary" Text="共 0 个应用" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
                 </Grid>
             </Border>
 
-            <!-- 分割线 -->
-            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent" />
+            <!-- 主操作区: 左右分栏 -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="ColApps" Width="3.15*" MinWidth="520" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition x:Name="ColRight" Width="2*" MinWidth="405" />
+                </Grid.ColumnDefinitions>
 
-            <!-- 右侧: 接收人设置与迁移终端 -->
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <!-- 接收方账号配置 -->
-                <Border Grid.Row="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        CornerRadius="8" Padding="12" Margin="0,0,0,10"
+                <!-- 左侧: 本地应用列表（随日志展开或分割线拖动自动切换精简/标准排版） -->
+                <Border x:Name="CardApps" Grid.Column="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        CornerRadius="10" Padding="13" SizeChanged="CardApps_SizeChanged"
                         BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel>
-                        <ui:TextBlock Text="目标接收方账号" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                        
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="80" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <ui:TextBlock Grid.Column="0" Text="常用联系人:" VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1" x:Name="CmbContacts" SelectionChanged="CmbContacts_SelectionChanged" Margin="0,0,6,0" />
-                            <ui:Button x:Name="BtnManageContacts" Grid.Column="2" Content="管理" Click="BtnManageContacts_Click" />
-                        </Grid>
-
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="80" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <ui:TextBlock Grid.Column="0" Text="接收人账号:" VerticalAlignment="Center" />
-                            <ui:TextBox Grid.Column="1" x:Name="TxtTargetUser" PlaceholderText="手机号 / 用户名" />
-                        </Grid>
-
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="80" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <ui:TextBlock Grid.Column="0" Text="接收人密码:" VerticalAlignment="Center" />
-                            <ui:PasswordBox Grid.Column="1" x:Name="TxtTargetPassword" PlaceholderText="影刀登录密码" />
-                        </Grid>
-
-                        <CheckBox x:Name="ChkRememberContact" Content="保存该账号到常用联系人" IsChecked="True" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 迁移与打包选项 -->
-                <Border Grid.Row="1" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        CornerRadius="8" Padding="12" Margin="0,0,0,10"
-                        BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel>
-                        <ui:TextBlock Text="迁移选项" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                        <CheckBox x:Name="ChkAutoPublish" Content="迁移后自动发版" IsChecked="True" Margin="0,0,0,8" />
-                        <CheckBox x:Name="ChkAddSuffix" Content="追加接收时间戳后缀（防止同名覆盖）" IsChecked="True" Margin="0,0,0,4" />
-                        <CheckBox x:Name="ChkEncryptPython" Content="编译 Python 源码为字节码 (.py -> .pyc)" IsChecked="False" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 迁移按钮与进度 -->
-                <StackPanel Grid.Row="2" Margin="0,0,0,10">
-                    <ui:Button x:Name="BtnMigrate" Content="开始一键迁移选中应用" Appearance="Primary"
-                               Height="40" HorizontalAlignment="Stretch" FontWeight="SemiBold" FontSize="15"
-                               Icon="{ui:SymbolIcon Symbol=Play24}" Click="BtnMigrate_Click" />
-                    <ProgressBar x:Name="ProgressBarMigration" Height="6" Margin="0,8,0,0" Value="0" />
-                </StackPanel>
-
-                <!-- 日志控制台 -->
-                <Border Grid.Row="3" Background="#1E1E1E" CornerRadius="8" Padding="10"
-                        BorderBrush="#333333" BorderThickness="1">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <Grid Grid.Row="0" Margin="0,0,0,6">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:TextBlock Text="迁移日志输出" Foreground="#A0A0A0" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <ui:TextBlock x:Name="LblLogCount" Text="0 条" Foreground="#A0A0A0" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <ui:Button x:Name="BtnCopyLog" Content="复制" Padding="8,2" FontSize="11" Click="BtnCopyLog_Click" Margin="0,0,4,0" ToolTip="复制全部日志" />
-                                <ui:Button x:Name="BtnClearLog" Content="清空" Padding="8,2" FontSize="11" Click="BtnClearLog_Click" ToolTip="清空日志" />
-                            </StackPanel>
+                        <!-- 标题与搜索框（宽栏单行，窄栏自动折为两行避免挤压） -->
+                        <Grid x:Name="AppsHeaderGrid" Grid.Row="0" Margin="0,0,0,10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid x:Name="AppsTitleRow" Grid.Row="0" Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="AppsList24" FontSize="17" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                    <ui:TextBlock Text="本地应用列表" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Border x:Name="PillCompactApps" Style="{StaticResource StatusPillStyle}" HorizontalAlignment="Right" Padding="7,1.5" Visibility="Collapsed">
+                                    <Border.ToolTip>
+                                        <local:TooltipInfo Title="窄栏精简视图" Description="日志展开或左侧栏较窄时自动隐藏修改时间/流数量/UUID 列，确保应用名称与操作栏清晰可读；双击或右键任意应用仍可查看全部详情。" />
+                                    </Border.ToolTip>
+                                    <TextBlock Text="精简列" FontSize="10.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Border>
+                            </Grid>
+                            <ui:TextBox x:Name="TxtSearch" Grid.Row="0" Grid.Column="1" PlaceholderText="输入应用名称或 UUID 快速过滤..."
+                                        Icon="{ui:SymbolIcon Symbol=Search24}" TextChanged="TxtSearch_TextChanged" ClearButtonEnabled="True">
+                                <ui:TextBox.ToolTip>
+                                    <local:TooltipInfo Title="快速过滤应用"
+                                                       Description="按应用名称或 UUID 实时模糊匹配（不区分大小写）。过滤不会丢失已勾选应用的选中状态。" />
+                                </ui:TextBox.ToolTip>
+                            </ui:TextBox>
                         </Grid>
 
-                        <RichTextBox Grid.Row="1" x:Name="RtfLog" Background="Transparent" Foreground="#D4D4D4"
-                                     BorderThickness="0" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
-                                     FontFamily="Cascadia Mono, Consolas, Courier New" FontSize="12"
-                                     Padding="4,0" AutomationProperties.Name="迁移日志输出" AutomationProperties.LiveSetting="Polite" />
+                        <!-- 应用表格 -->
+                        <DataGrid Grid.Row="1" x:Name="GridApps" AutoGenerateColumns="False" CanUserAddRows="False"
+                                  HeadersVisibility="Column" SelectionMode="Extended" SelectionUnit="FullRow"
+                                  BorderThickness="1" BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}"
+                                  GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{ui:ThemeResource DividerStrokeColorDefaultBrush}"
+                                  Background="Transparent" Foreground="{ui:ThemeResource TextFillColorPrimaryBrush}" RowHeaderWidth="0"
+                                  CanUserResizeRows="False" IsReadOnly="True"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  ColumnHeaderStyle="{StaticResource AppDataGridHeaderStyle}"
+                                  CellStyle="{StaticResource AppDataGridCellStyle}"
+                                  RowStyle="{StaticResource AppDataGridRowStyle}"
+                                  LoadingRow="GridApps_LoadingRow"
+                                  MouseDoubleClick="GridApps_MouseDoubleClick"
+                                  ContextMenuOpening="GridApps_ContextMenuOpening"
+                                  SizeChanged="GridApps_SizeChanged">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="重命名应用" Click="MenuItem_Rename_Click">
+                                        <MenuItem.Icon>
+                                            <ui:SymbolIcon Symbol="Edit24" />
+                                        </MenuItem.Icon>
+                                        <MenuItem.ToolTip>
+                                            <local:TooltipInfo Title="重命名应用" Description="修改该应用名称并同步到影刀客户端。" />
+                                        </MenuItem.ToolTip>
+                                    </MenuItem>
+                                    <MenuItem Header="发版" Click="MenuItem_Publish_Click">
+                                        <MenuItem.Icon>
+                                            <ui:SymbolIcon Symbol="Send24" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        </MenuItem.Icon>
+                                        <MenuItem.ToolTip>
+                                            <local:TooltipInfo Title="一键发版" Description="调用影刀本地客户端网关提交当前应用的新版本。" />
+                                        </MenuItem.ToolTip>
+                                    </MenuItem>
+                                    <MenuItem Header="删除应用" Click="MenuItem_Delete_Click">
+                                        <MenuItem.Icon>
+                                            <ui:SymbolIcon Symbol="Delete24" Foreground="{ui:ThemeResource SystemFillColorCriticalBrush}" />
+                                        </MenuItem.Icon>
+                                        <MenuItem.ToolTip>
+                                            <local:TooltipInfo Title="删除应用" Description="弹出模式选择框：可仅清除本地目录（保留云端），或同步彻底删除本地与云端。" Note="默认推荐仅删本地，防止误删。" NoteTone="warning" />
+                                        </MenuItem.ToolTip>
+                                    </MenuItem>
+                                    <Separator />
+                                    <MenuItem Header="打开所在文件夹" Click="MenuItem_OpenFolder_Click">
+                                        <MenuItem.Icon>
+                                            <ui:SymbolIcon Symbol="FolderOpen24" />
+                                        </MenuItem.Icon>
+                                        <MenuItem.ToolTip>
+                                            <local:TooltipInfo Title="打开应用目录" Description="在 Windows 文件资源管理器中定位该应用的本地代码文件夹。" />
+                                        </MenuItem.ToolTip>
+                                    </MenuItem>
+                                    <MenuItem Header="查看应用详情" Click="MenuItem_Detail_Click">
+                                        <MenuItem.Icon>
+                                            <ui:SymbolIcon Symbol="Info24" />
+                                        </MenuItem.Icon>
+                                        <MenuItem.ToolTip>
+                                            <local:TooltipInfo Title="查看应用详情" Description="查看完整 UUID、版本号、流程数、磁盘大小与路径（双击行也可直接打开）。" />
+                                        </MenuItem.ToolTip>
+                                    </MenuItem>
+                                </ContextMenu>
+                            </DataGrid.ContextMenu>
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Width="44" CanUserResize="False" CanUserSort="False">
+                                    <DataGridTemplateColumn.HeaderStyle>
+                                        <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource AppDataGridHeaderStyle}">
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Center" />
+                                        </Style>
+                                    </DataGridTemplateColumn.HeaderStyle>
+                                    <DataGridTemplateColumn.CellStyle>
+                                        <Style TargetType="DataGridCell" BasedOn="{StaticResource AppDataGridCellStyle}">
+                                            <Setter Property="Padding" Value="0" />
+                                        </Style>
+                                    </DataGridTemplateColumn.CellStyle>
+                                    <DataGridTemplateColumn.Header>
+                                        <CheckBox x:Name="ChkSelectAllHeader" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Margin="4,0,0,0" Padding="0" Click="ChkSelectAllHeader_Click">
+                                            <CheckBox.ToolTip>
+                                                <local:TooltipInfo Title="全选 / 全不选" Description="批量勾选或取消勾选当前搜索结果中的所有应用。" />
+                                            </CheckBox.ToolTip>
+                                        </CheckBox>
+                                    </DataGridTemplateColumn.Header>
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0,0,0" Padding="0"
+                                                      Click="ChkAppItem_Click" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn x:Name="ColAppName" Header="应用名称" Binding="{Binding Name}" Width="*" MinWidth="120" ElementStyle="{StaticResource CellTextLeftStyle}" />
+                                <DataGridTextColumn x:Name="ColAppMtime" Header="修改时间" Binding="{Binding MtimeStr}" Width="148" ElementStyle="{StaticResource CellMonoLeftStyle}" />
+                                <DataGridTextColumn x:Name="ColAppSize" Header="大小" Binding="{Binding SizeStr}" Width="88" HeaderStyle="{StaticResource AppDataGridHeaderRightStyle}" ElementStyle="{StaticResource CellTextRightStyle}" />
+                                <DataGridTextColumn x:Name="ColAppFlows" Header="流数量" Binding="{Binding FlowCount}" Width="60" HeaderStyle="{StaticResource AppDataGridHeaderRightStyle}" ElementStyle="{StaticResource CellTextRightStyle}" />
+                                <DataGridTextColumn x:Name="ColAppUuid" Header="UUID" Binding="{Binding Uuid}" Width="118" ElementStyle="{StaticResource CellMonoLeftStyle}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <StackPanel x:Name="EmptyAppsOverlay" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Visibility="Collapsed" IsHitTestVisible="False">
+                            <ui:SymbolIcon Symbol="AppsList24" FontSize="28" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                            <ui:TextBlock x:Name="LblEmptyAppsTitle" Text="暂无本地影刀应用" FontSize="13" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                            <ui:TextBlock x:Name="LblEmptyAppsHint" Text="请先在影刀客户端打开或同步应用，或点击上方「刷新列表」重试" FontSize="11.5" Foreground="{ui:ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                        </StackPanel>
+
+                        <!-- 左侧底部操作栏 -->
+                        <Grid Grid.Row="2" Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ui:Button x:Name="BtnSelectAll" Grid.Column="0" Content="全选" Click="BtnSelectAll_Click" Margin="0,0,6,0">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="全选可见应用" Description="勾选当前列表（受搜索条件过滤）中的所有应用。" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                            <ui:Button x:Name="BtnInvertSelection" Grid.Column="1" Content="反选" Click="BtnInvertSelection_Click" Margin="0,0,6,0">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="反向选择" Description="将当前可见应用的勾选状态逐项翻转。" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                            <ui:Button x:Name="BtnPublishSelected" Grid.Column="2" Content="发版选中" Icon="{ui:SymbolIcon Symbol=Send24}" Click="BtnPublishSelected_Click" Margin="4,0,0,0">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="批量发版选中应用" Description="通过影刀本地客户端网关为当前勾选的应用依次提交发版更新。" Note="请确保影刀客户端已登录并处于运行状态。" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                            <ui:Button x:Name="BtnExportZip" Grid.Column="4" Content="导出选中应用为 Zip 备份" Icon="{ui:SymbolIcon Symbol=FolderZip24}" Click="BtnExportZip_Click">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="导出 Zip 备份" Description="将当前勾选的本地应用打包为独立 Zip 压缩包保存到指定目录，方便离线归档或异机拷贝。" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                        </Grid>
                     </Grid>
                 </Border>
+
+                <!-- 分割线（带克制悬停握柄指示） -->
+                <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Cursor="SizeWE" ToolTip="左右拖动调整分栏宽度">
+                    <GridSplitter.Template>
+                        <ControlTemplate TargetType="GridSplitter">
+                            <Grid Background="Transparent">
+                                <Border x:Name="GripBar" Width="3" Height="42" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Background="{DynamicResource ControlStrokeColorDefaultBrush}" Opacity="0.45" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="GripBar" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                    <Setter TargetName="GripBar" Property="Opacity" Value="0.9" />
+                                    <Setter TargetName="GripBar" Property="Height" Value="64" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </GridSplitter.Template>
+                </GridSplitter>
+
+                <!-- 右侧: 接收人设置与迁移终端 -->
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 接收方账号配置 -->
+                    <Border x:Name="CardTarget" Grid.Row="0" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            CornerRadius="10" Padding="13" Margin="0,0,0,10"
+                            BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <ui:SymbolIcon Symbol="PersonArrowRight24" FontSize="16" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <ui:TextBlock Text="目标接收方账号" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <Grid Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="80" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:TextBlock Grid.Column="0" Text="常用联系人" FontSize="12.5" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox Grid.Column="1" x:Name="CmbContacts" SelectionChanged="CmbContacts_SelectionChanged" Margin="0,0,6,0">
+                                    <ComboBox.ToolTip>
+                                        <local:TooltipInfo Title="快速填入常用联系人" Description="从本地 SQLite 数据库中选择已保存的接收方账号，自动填充账号与密码。" />
+                                    </ComboBox.ToolTip>
+                                </ComboBox>
+                                <ui:Button x:Name="BtnManageContacts" Grid.Column="2" Content="管理" Click="BtnManageContacts_Click">
+                                    <ui:Button.ToolTip>
+                                        <local:TooltipInfo Title="管理常用接收人" Description="打开联系人管理窗口，新增、编辑或删除本地保存的接收方账号与备注。" />
+                                    </ui:Button.ToolTip>
+                                </ui:Button>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="80" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ui:TextBlock Grid.Column="0" Text="接收人账号" FontSize="12.5" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <ui:TextBox Grid.Column="1" x:Name="TxtTargetUser" PlaceholderText="手机号 / 用户名">
+                                    <ui:TextBox.ToolTip>
+                                        <local:TooltipInfo Title="接收方影刀账号" Description="输入要将应用迁移过去的目标影刀登录账号（手机号或用户名）。" />
+                                    </ui:TextBox.ToolTip>
+                                </ui:TextBox>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="80" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ui:TextBlock Grid.Column="0" Text="接收人密码" FontSize="12.5" Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <ui:PasswordBox Grid.Column="1" x:Name="TxtTargetPassword" PlaceholderText="影刀登录密码">
+                                    <ui:PasswordBox.ToolTip>
+                                        <local:TooltipInfo Title="接收方登录密码" Description="仅用于登录影刀云端接口获取上传令牌，若勾选下方保存选项则会存入本地 %APPDATA% 数据库。" />
+                                    </ui:PasswordBox.ToolTip>
+                                </ui:PasswordBox>
+                            </Grid>
+
+                            <CheckBox x:Name="ChkRememberContact" Content="保存该账号到常用联系人" IsChecked="True">
+                                <CheckBox.ToolTip>
+                                    <local:TooltipInfo Title="记住接收方账号" Description="接收方账号登录校验通过后自动保存或更新到本地常用联系人（保留既有备注，加密存储）。" />
+                                </CheckBox.ToolTip>
+                            </CheckBox>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 迁移与打包选项 -->
+                    <Border x:Name="CardOptions" Grid.Row="1" Background="{ui:ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            CornerRadius="10" Padding="13" Margin="0,0,0,10"
+                            BorderBrush="{ui:ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,9">
+                                <ui:SymbolIcon Symbol="Options24" FontSize="16" Foreground="{ui:ThemeResource AccentTextFillColorPrimaryBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <ui:TextBlock Text="迁移选项" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <CheckBox x:Name="ChkAutoPublish" Content="迁移后自动发版" IsChecked="True" Margin="0,0,0,7">
+                                <CheckBox.ToolTip>
+                                    <local:TooltipInfo Title="迁移后自动发版" Description="应用上传至接收方云端空间后自动提交发版，接收方在机器人列表中即可直接使用。" />
+                                </CheckBox.ToolTip>
+                            </CheckBox>
+                            <CheckBox x:Name="ChkAddSuffix" Content="追加接收时间戳后缀（防止同名覆盖）" IsChecked="True" Margin="0,0,0,7">
+                                <CheckBox.ToolTip>
+                                    <local:TooltipInfo Title="追加时间戳后缀" Description="在目标应用名称后自动附加「_云迁_接收于YYYY年MM月DD日...」，避免与接收方已有同名应用冲突。" />
+                                </CheckBox.ToolTip>
+                            </CheckBox>
+                            <CheckBox x:Name="ChkEncryptPython" Content="编译 Python 源码为字节码 (.py -> .pyc)" IsChecked="False">
+                                <CheckBox.ToolTip>
+                                    <local:TooltipInfo Title="编译 Python 源码为字节码"
+                                                       Description="打包前将应用内的 .py 脚本编译为 .pyc 并移除明文源码，提供基础防查看保护。"
+                                                       Note="目标环境 Python 主版本需匹配；若应用含动态读取源码逻辑请保持关闭。"
+                                                       NoteTone="warning" />
+                                </CheckBox.ToolTip>
+                            </CheckBox>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 迁移按钮与进度 -->
+                    <StackPanel x:Name="PanelMigrateAction" Grid.Row="2" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:Button Grid.Column="0" x:Name="BtnMigrate" Content="开始一键迁移选中应用" Appearance="Primary"
+                                       Height="42" HorizontalAlignment="Stretch" FontWeight="SemiBold" FontSize="14.5"
+                                       Icon="{ui:SymbolIcon Symbol=Play24}" Click="BtnMigrate_Click">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="开始一键迁移"
+                                                       Description="依次登录目标接收方账号、按所选选项打包左侧勾选的应用并上传至云端，过程实时输出到下方日志终端。"
+                                                       Note="迁移期间可点击右侧「取消」安全中止后续任务。"
+                                                       NoteTone="success" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                            <ui:Button Grid.Column="1" x:Name="BtnCancelTask" Content="取消" Appearance="Danger"
+                                       Height="42" Padding="14,0" Margin="8,0,0,0" Visibility="Collapsed"
+                                       Icon="{ui:SymbolIcon Symbol=Dismiss24}" Click="BtnCancelTask_Click">
+                                <ui:Button.ToolTip>
+                                    <local:TooltipInfo Title="取消当前任务" Description="请求安全中止正在进行的迁移、导出或批量发版操作。" />
+                                </ui:Button.ToolTip>
+                            </ui:Button>
+                        </Grid>
+                        <ProgressBar x:Name="ProgressBarMigration" Height="5" Margin="0,8,0,0" Value="0" Opacity="0" />
+                    </StackPanel>
+
+                    <!-- 统一日志控制台 -->
+                    <controls:LogConsole x:Name="CardLog" Grid.Row="3" Title="迁移日志输出"
+                                         ClearHint="清除当前窗口显示的日志记录。"
+                                         PanelExpandToggled="CardLog_PanelExpandToggled"
+                                         AiDiagnoseRequested="CardLog_AiDiagnoseRequested"
+                                         AiSettingsRequested="CardLog_AiSettingsRequested" />
+                </Grid>
             </Grid>
-        </Grid>
         </Grid>
     </Grid>
 </ui:FluentWindow>

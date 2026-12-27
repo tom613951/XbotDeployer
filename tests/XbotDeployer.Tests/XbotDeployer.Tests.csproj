@@ -1,4 +1,5 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -7,10 +8,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <RootNamespace>XbotDeployer.Tests</RootNamespace>
+    <IsTestProject>true</IsTestProject>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\XbotDeployer\XbotDeployer.csproj" />
   </ItemGroup>
 
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <!-- 离线零额外 NuGet 依赖接入标准 dotnet test：覆盖 SDK 默认 VSTest 目标以直接执行本测试程序并严格透传退出码 -->
+  <Target Name="VSTest" DependsOnTargets="Build">
+    <Message Importance="High" Text="Running XbotDeployer.Tests ($(TargetDir)$(AssemblyName).exe)..." />
+    <Exec Command="&quot;$(TargetDir)$(AssemblyName).exe&quot;" WorkingDirectory="$(TargetDir)" />
+  </Target>
 </Project>
