@@ -932,6 +932,64 @@
                         </Grid>
                     </Grid>
                 </TabItem>
+
+                <TabItem Header="工具与 MCP">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,12,4,8">
+                        <StackPanel MaxWidth="900" HorizontalAlignment="Stretch">
+                            <Border Style="{StaticResource SectionCardStyle}" Padding="16" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="GitHub 项目仓库与令牌" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                    <TextBlock Text="仓库地址（内置 AI 与 MCP 共享，支持 https://github.com/owner/repo 或 owner/repo）：" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                                    <TextBox x:Name="TxtRepoUrl" Margin="0,0,0,10" />
+                                    <TextBlock Text="GitHub Personal Access Token（可选，DPAPI 加密保存；读取公开仓库无需令牌，提 Issue/PR 需要写权限）：" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                                    <PasswordBox x:Name="PwdGitHubToken" Margin="0,0,0,4" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SectionCardStyle}" Padding="16" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="统一工具与权限策略（内置 AI 与 MCP 完全一致）" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                    <CheckBox x:Name="ChkEnableTools" Content="启用工具调用（内置 AI 函数调用与 MCP 工具执行）" Margin="0,0,0,6" />
+                                    <CheckBox x:Name="ChkAllowReadLocal" Content="允许读取本机环境状态、共享池清单、影刀运行日志与验证结果" Margin="0,0,0,6" />
+                                    <CheckBox x:Name="ChkAllowReadGitHub" Content="允许读取已配置 GitHub 仓库（目录、文件、代码搜索、Issues/PRs）" Margin="0,0,0,6" />
+                                    <CheckBox x:Name="ChkAllowLocalWrite" Content="允许本地环境写入（安装/升级全局挂钩、执行环境共享、回滚；内置 AI 执行前仍弹窗确认）" Margin="0,0,0,6" />
+                                    <CheckBox x:Name="ChkAllowGitHubWrite" Content="允许 GitHub 写入（创建 Issue、创建 PR；内置 AI 执行前仍弹窗确认）" Margin="0,0,0,8" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="内置 AI 单次最大工具轮次：" VerticalAlignment="Center" FontSize="12" Margin="0,0,8,0" />
+                                        <TextBox x:Name="TxtMaxToolRounds" Width="72" Text="8" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SectionCardStyle}" Padding="16" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="MCP 服务（MCP 2026-07-28 + 兼容 2025-11-25 握手）" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                    <TextBlock Text="同时支持 stdio 模式（--mcp-stdio）与本机回环 Streamable HTTP 模式（127.0.0.1:&lt;端口&gt;/mcp）。" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap" />
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="HTTP 端口：" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBox x:Name="TxtMcpPort" Grid.Column="1" Text="47890" />
+                                        <TextBox x:Name="TxtMcpStatus" Grid.Column="3" IsReadOnly="True" Text="未启动" />
+                                    </Grid>
+                                    <TextBlock Text="可选 Bearer Token（DPAPI 加密保存，留空表示仅限本机回环免令牌访问）：" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                                    <PasswordBox x:Name="PwdMcpAuthToken" Margin="0,0,0,10" />
+                                    <WrapPanel>
+                                        <ui:Button Content="保存工具与 MCP 设置" Appearance="Primary" Icon="{ui:SymbolIcon Symbol=Save24}" Padding="12,6" Margin="0,0,8,6" Click="BtnSaveAgentSettings_Click" />
+                                        <ui:Button x:Name="BtnToggleMcpHttp" Content="启动 HTTP MCP" Icon="{ui:SymbolIcon Symbol=Play24}" Padding="12,6" Margin="0,0,8,6" Click="BtnToggleMcpHttp_Click" />
+                                        <ui:Button Content="复制 stdio 配置 JSON" Icon="{ui:SymbolIcon Symbol=Copy24}" Padding="12,6" Margin="0,0,8,6" Click="BtnCopyMcpStdioConfig_Click" />
+                                        <ui:Button Content="复制 HTTP 配置 JSON" Icon="{ui:SymbolIcon Symbol=Copy24}" Padding="12,6" Margin="0,0,0,6" Click="BtnCopyMcpHttpConfig_Click" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="LblAgentStatus" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
             </TabControl>
 
             <!-- 右上角独立窗口快捷切换条 -->

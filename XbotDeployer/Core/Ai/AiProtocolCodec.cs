@@ -75,6 +75,9 @@ public static class AiProtocolCodec
     }
 
     public static AiBuiltRequest BuildRequest(AiModelProfile profile, IReadOnlyList<AiChatMessage> messages, bool stream)
+        => BuildRequest(profile, messages, stream, null);
+
+    public static AiBuiltRequest BuildRequest(AiModelProfile profile, IReadOnlyList<AiChatMessage> messages, bool stream, IReadOnlyList<XbotToolDefinition>? tools)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(messages);
@@ -83,7 +86,7 @@ public static class AiProtocolCodec
         var turns = ReadTurns(messages);
         var custom = ParseCustomHeaders(profile.CustomHeaders);
         var url = NormalizeEndpointUrl(profile.Protocol, profile.BaseUrl, model, stream);
-        var body = BuildBody(profile.Protocol, model, turns, profile, stream);
+        var body = BuildBody(profile.Protocol, model, turns, profile, stream, tools);
         var headers = BuildHeaders(profile.Protocol, profile.ApiKey, custom);
         return new AiBuiltRequest
         {
@@ -611,6 +614,9 @@ public static class AiProtocolCodec
         public string Role { get; init; }
         public string Text { get; init; }
         public bool Instruction { get; init; }
+        public IReadOnlyList<AiToolCall>? ToolCalls { get; init; }
+        public string? ToolCallId { get; init; }
+        public string? ToolName { get; init; }
     }
 
     private static List<Turn> ReadTurns(IReadOnlyList<AiChatMessage> messages)
@@ -620,23 +626,35 @@ public static class AiProtocolCodec
         {
             if (message is null) continue;
             var text = message.Content ?? "";
-            if (string.IsNullOrWhiteSpace(text)) continue;
+            var hasCalls = message.ToolCalls is { Count: > 0 };
             var role = (message.Role ?? "").Trim();
+            var isTool = role.Equals(AiChatRole.Tool, StringComparison.OrdinalIgnoreCase);
+            if (!hasCalls && !isTool && string.IsNullOrWhiteSpace(text)) continue;
             var instruction = role.Equals(AiChatRole.System, StringComparison.OrdinalIgnoreCase)
                 || role.Equals(AiChatRole.Developer, StringComparison.OrdinalIgnoreCase);
             var normalized = instruction
                 ? AiChatRole.Developer
-                : role.Equals(AiChatRole.Assistant, StringComparison.OrdinalIgnoreCase) || role.Equals("model", StringComparison.OrdinalIgnoreCase)
-                    ? AiChatRole.Assistant
-                    : AiChatRole.User;
-            list.Add(new Turn { Role = normalized, Text = text, Instruction = instruction });
+                : isTool
+                    ? AiChatRole.Tool
+                    : role.Equals(AiChatRole.Assistant, StringComparison.OrdinalIgnoreCase) || role.Equals("model", StringComparison.OrdinalIgnoreCase)
+                        ? AiChatRole.Assistant
+                        : AiChatRole.User;
+            list.Add(new Turn
+            {
+                Role = normalized,
+                Text = text,
+                Instruction = instruction,
+                ToolCalls = message.ToolCalls,
+                ToolCallId = message.ToolCallId,
+                ToolName = message.ToolName
+            });
         }
 
         if (list.Count == 0) throw new ArgumentException("至少需要一条非空消息。", nameof(messages));
         return list;
     }
 
-    private static string BuildBody(AiApiProtocol protocol, string model, List<Turn> turns, AiModelProfile profile, bool stream)
+    private static string BuildBody(AiApiProtocol protocol, string model, List<Turn> turns, AiModelProfile profile, bool stream, IReadOnlyList<XbotToolDefinition>? tools)
     {
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer, BodyWriterOptions))
@@ -645,16 +663,16 @@ public static class AiProtocolCodec
             switch (protocol)
             {
                 case AiApiProtocol.OpenAiChatCompletions:
-                    WriteChat(writer, model, turns, profile, stream);
+                    WriteChat(writer, model, turns, profile, stream, tools);
                     break;
                 case AiApiProtocol.OpenAiResponses:
-                    WriteResponses(writer, model, turns, profile, stream);
+                    WriteResponses(writer, model, turns, profile, stream, tools);
                     break;
                 case AiApiProtocol.AnthropicMessages:
-                    WriteAnthropic(writer, model, turns, profile, stream);
+                    WriteAnthropic(writer, model, turns, profile, stream, tools);
                     break;
                 case AiApiProtocol.GeminiApi:
-                    WriteGemini(writer, turns, profile);
+                    WriteGemini(writer, turns, profile, tools);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(protocol));
@@ -666,7 +684,7 @@ public static class AiProtocolCodec
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    private static void WriteChat(Utf8JsonWriter writer, string model, List<Turn> turns, AiModelProfile profile, bool stream)
+    private static void WriteChat(Utf8JsonWriter writer, string model, List<Turn> turns, AiModelProfile profile, bool stream, IReadOnlyList<XbotToolDefinition>? tools)
     {
         writer.WriteString("model", model);
         writer.WritePropertyName("messages");
@@ -674,12 +692,61 @@ public static class AiProtocolCodec
         foreach (var turn in turns)
         {
             writer.WriteStartObject();
-            writer.WriteString("role", turn.Instruction ? AiChatRole.Developer : turn.Role);
-            writer.WriteString("content", turn.Text);
+            if (turn.Role == AiChatRole.Tool)
+            {
+                writer.WriteString("role", "tool");
+                writer.WriteString("tool_call_id", turn.ToolCallId ?? "");
+                writer.WriteString("content", turn.Text);
+            }
+            else if (turn.ToolCalls is { Count: > 0 })
+            {
+                writer.WriteString("role", "assistant");
+                if (string.IsNullOrEmpty(turn.Text)) writer.WriteNull("content");
+                else writer.WriteString("content", turn.Text);
+                writer.WritePropertyName("tool_calls");
+                writer.WriteStartArray();
+                foreach (var tc in turn.ToolCalls)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("id", tc.Id);
+                    writer.WriteString("type", "function");
+                    writer.WritePropertyName("function");
+                    writer.WriteStartObject();
+                    writer.WriteString("name", tc.Name);
+                    writer.WriteString("arguments", string.IsNullOrWhiteSpace(tc.ArgumentsJson) ? "{}" : tc.ArgumentsJson);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+            }
+            else
+            {
+                writer.WriteString("role", turn.Instruction ? AiChatRole.Developer : turn.Role);
+                writer.WriteString("content", turn.Text);
+            }
             writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
+        if (tools is { Count: > 0 })
+        {
+            writer.WritePropertyName("tools");
+            writer.WriteStartArray();
+            foreach (var t in tools)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("type", "function");
+                writer.WritePropertyName("function");
+                writer.WriteStartObject();
+                writer.WriteString("name", t.Name);
+                writer.WriteString("description", t.Description);
+                writer.WritePropertyName("parameters");
+                WriteRawJson(writer, t.InputSchemaJson);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
         if (TryMax(profile, out var maxTokens)) writer.WriteNumber("max_completion_tokens", maxTokens);
         writer.WriteBoolean("stream", stream);
         if (stream)
@@ -693,7 +760,7 @@ public static class AiProtocolCodec
         writer.WriteBoolean("store", false);
     }
 
-    private static void WriteResponses(Utf8JsonWriter writer, string model, List<Turn> turns, AiModelProfile profile, bool stream)
+    private static void WriteResponses(Utf8JsonWriter writer, string model, List<Turn> turns, AiModelProfile profile, bool stream, IReadOnlyList<XbotToolDefinition>? tools)
     {
         writer.WriteString("model", model);
         var instructions = JoinInstructions(turns);
@@ -705,12 +772,52 @@ public static class AiProtocolCodec
         {
             if (turn.Instruction) continue;
             wroteInput = true;
-            var partType = turn.Role == AiChatRole.Assistant ? "output_text" : "input_text";
-            WriteInputItem(writer, turn.Role, partType, turn.Text);
+            if (turn.Role == AiChatRole.Tool)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("type", "function_call_output");
+                writer.WriteString("call_id", turn.ToolCallId ?? "");
+                writer.WriteString("output", turn.Text);
+                writer.WriteEndObject();
+            }
+            else if (turn.ToolCalls is { Count: > 0 })
+            {
+                if (!string.IsNullOrEmpty(turn.Text)) WriteInputItem(writer, AiChatRole.Assistant, "output_text", turn.Text);
+                foreach (var tc in turn.ToolCalls)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "function_call");
+                    writer.WriteString("call_id", tc.Id);
+                    writer.WriteString("name", tc.Name);
+                    writer.WriteString("arguments", string.IsNullOrWhiteSpace(tc.ArgumentsJson) ? "{}" : tc.ArgumentsJson);
+                    writer.WriteEndObject();
+                }
+            }
+            else
+            {
+                var partType = turn.Role == AiChatRole.Assistant ? "output_text" : "input_text";
+                WriteInputItem(writer, turn.Role, partType, turn.Text);
+            }
         }
 
         if (!wroteInput) WriteInputItem(writer, AiChatRole.User, "input_text", instructions);
         writer.WriteEndArray();
+        if (tools is { Count: > 0 })
+        {
+            writer.WritePropertyName("tools");
+            writer.WriteStartArray();
+            foreach (var t in tools)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("type", "function");
+                writer.WriteString("name", t.Name);
+                writer.WriteString("description", t.Description);
+                writer.WritePropertyName("parameters");
+                WriteRawJson(writer, t.InputSchemaJson);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
         if (TryMax(profile, out var maxTokens))
         {
             writer.WriteNumber("max_output_tokens", Math.Max(AiProtocolDefaults.MinResponsesMaxOutputTokens, maxTokens));
@@ -734,7 +841,7 @@ public static class AiProtocolCodec
         writer.WriteEndObject();
     }
 
-    private static void WriteAnthropic(Utf8JsonWriter writer, string model, List<Turn> turns, AiModelProfile profile, bool stream)
+    private static void WriteAnthropic(Utf8JsonWriter writer, string model, List<Turn> turns, AiModelProfile profile, bool stream, IReadOnlyList<XbotToolDefinition>? tools)
     {
         writer.WriteString("model", model);
         var maxTokens = TryMax(profile, out var configured) ? configured : AiProtocolDefaults.DefaultAnthropicMaxTokens;
@@ -754,22 +861,88 @@ public static class AiProtocolCodec
         writer.WritePropertyName("messages");
         writer.WriteStartArray();
         var count = 0;
-        foreach (var turn in turns)
+        for (var i = 0; i < turns.Count; i++)
         {
+            var turn = turns[i];
             if (turn.Instruction) continue;
             count++;
-            writer.WriteStartObject();
-            writer.WriteString("role", turn.Role == AiChatRole.Assistant ? "assistant" : "user");
-            writer.WriteString("content", turn.Text);
-            writer.WriteEndObject();
+            if (turn.Role == AiChatRole.Tool)
+            {
+                // Group consecutive tool results into one Anthropic user message.
+                writer.WriteStartObject();
+                writer.WriteString("role", "user");
+                writer.WritePropertyName("content");
+                writer.WriteStartArray();
+                while (true)
+                {
+                    var cur = turns[i];
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "tool_result");
+                    writer.WriteString("tool_use_id", cur.ToolCallId ?? "");
+                    writer.WriteString("content", cur.Text);
+                    writer.WriteEndObject();
+                    if (i + 1 < turns.Count && turns[i + 1].Role == AiChatRole.Tool) i++;
+                    else break;
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            else if (turn.ToolCalls is { Count: > 0 })
+            {
+                writer.WriteStartObject();
+                writer.WriteString("role", "assistant");
+                writer.WritePropertyName("content");
+                writer.WriteStartArray();
+                if (!string.IsNullOrEmpty(turn.Text))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "text");
+                    writer.WriteString("text", turn.Text);
+                    writer.WriteEndObject();
+                }
+                foreach (var tc in turn.ToolCalls)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "tool_use");
+                    writer.WriteString("id", tc.Id);
+                    writer.WriteString("name", tc.Name);
+                    writer.WritePropertyName("input");
+                    WriteRawJson(writer, tc.ArgumentsJson);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            else
+            {
+                writer.WriteStartObject();
+                writer.WriteString("role", turn.Role == AiChatRole.Assistant ? "assistant" : "user");
+                writer.WriteString("content", turn.Text);
+                writer.WriteEndObject();
+            }
         }
 
         writer.WriteEndArray();
         if (count == 0) throw new ArgumentException("Anthropic Messages 至少需要一条 user 或 assistant 消息。");
+        if (tools is { Count: > 0 })
+        {
+            writer.WritePropertyName("tools");
+            writer.WriteStartArray();
+            foreach (var t in tools)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("name", t.Name);
+                writer.WriteString("description", t.Description);
+                writer.WritePropertyName("input_schema");
+                WriteRawJson(writer, t.InputSchemaJson);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
         writer.WriteBoolean("stream", stream);
     }
 
-    private static void WriteGemini(Utf8JsonWriter writer, List<Turn> turns, AiModelProfile profile)
+    private static void WriteGemini(Utf8JsonWriter writer, List<Turn> turns, AiModelProfile profile, IReadOnlyList<XbotToolDefinition>? tools)
     {
         var instructions = JoinInstructions(turns);
         if (instructions.Length > 0)
@@ -788,28 +961,124 @@ public static class AiProtocolCodec
         writer.WritePropertyName("contents");
         writer.WriteStartArray();
         var count = 0;
-        foreach (var turn in turns)
+        for (var i = 0; i < turns.Count; i++)
         {
+            var turn = turns[i];
             if (turn.Instruction) continue;
             count++;
-            writer.WriteStartObject();
-            writer.WriteString("role", turn.Role == AiChatRole.Assistant ? "model" : "user");
-            writer.WritePropertyName("parts");
-            writer.WriteStartArray();
-            writer.WriteStartObject();
-            writer.WriteString("text", turn.Text);
-            writer.WriteEndObject();
-            writer.WriteEndArray();
-            writer.WriteEndObject();
+            if (turn.Role == AiChatRole.Tool)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("role", "user");
+                writer.WritePropertyName("parts");
+                writer.WriteStartArray();
+                while (true)
+                {
+                    var cur = turns[i];
+                    writer.WriteStartObject();
+                    writer.WritePropertyName("functionResponse");
+                    writer.WriteStartObject();
+                    writer.WriteString("name", cur.ToolName ?? "");
+                    writer.WritePropertyName("response");
+                    writer.WriteStartObject();
+                    writer.WriteString("result", cur.Text);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                    if (i + 1 < turns.Count && turns[i + 1].Role == AiChatRole.Tool) i++;
+                    else break;
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            else if (turn.ToolCalls is { Count: > 0 })
+            {
+                writer.WriteStartObject();
+                writer.WriteString("role", "model");
+                writer.WritePropertyName("parts");
+                writer.WriteStartArray();
+                if (!string.IsNullOrEmpty(turn.Text))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("text", turn.Text);
+                    writer.WriteEndObject();
+                }
+                foreach (var tc in turn.ToolCalls)
+                {
+                    writer.WriteStartObject();
+                    writer.WritePropertyName("functionCall");
+                    writer.WriteStartObject();
+                    writer.WriteString("name", tc.Name);
+                    writer.WritePropertyName("args");
+                    WriteRawJson(writer, tc.ArgumentsJson);
+                    writer.WriteEndObject();
+                    if (!string.IsNullOrEmpty(tc.ThoughtSignature)) writer.WriteString("thoughtSignature", tc.ThoughtSignature);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            else
+            {
+                writer.WriteStartObject();
+                writer.WriteString("role", turn.Role == AiChatRole.Assistant ? "model" : "user");
+                writer.WritePropertyName("parts");
+                writer.WriteStartArray();
+                writer.WriteStartObject();
+                writer.WriteString("text", turn.Text);
+                writer.WriteEndObject();
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
         }
 
         writer.WriteEndArray();
         if (count == 0) throw new ArgumentException("Gemini 至少需要一条 user 或 assistant 消息。");
+        if (tools is { Count: > 0 })
+        {
+            writer.WritePropertyName("tools");
+            writer.WriteStartArray();
+            writer.WriteStartObject();
+            writer.WritePropertyName("functionDeclarations");
+            writer.WriteStartArray();
+            foreach (var t in tools)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("name", t.Name);
+                writer.WriteString("description", t.Description);
+                writer.WritePropertyName("parameters");
+                WriteRawJson(writer, t.InputSchemaJson);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            writer.WriteEndArray();
+        }
         if (!TryMax(profile, out var maxTokens)) return;
         writer.WritePropertyName("generationConfig");
         writer.WriteStartObject();
         writer.WriteNumber("maxOutputTokens", maxTokens);
         writer.WriteEndObject();
+    }
+
+    private static void WriteRawJson(Utf8JsonWriter writer, string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            writer.WriteStartObject();
+            writer.WriteEndObject();
+            return;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            doc.RootElement.WriteTo(writer);
+        }
+        catch (JsonException)
+        {
+            writer.WriteStartObject();
+            writer.WriteEndObject();
+        }
     }
 
     private static string JoinInstructions(List<Turn> turns)
@@ -912,11 +1181,25 @@ public static class AiProtocolCodec
         var text = "";
         var refusal = "";
         var reasoning = "";
+        var toolCalls = new List<AiToolCall>();
         if (choice.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
         {
             if (message.TryGetProperty("content", out var content)) text = ReadFlexibleText(content);
             refusal = ReadString(message, "refusal") ?? "";
             reasoning = ReadString(message, "reasoning_content", "reasoning") ?? "";
+            if (message.TryGetProperty("tool_calls", out var tcArr) && tcArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var tc in tcArr.EnumerateArray())
+                {
+                    if (tc.ValueKind != JsonValueKind.Object) continue;
+                    var fn = tc.TryGetProperty("function", out var fEl) && fEl.ValueKind == JsonValueKind.Object ? fEl : default;
+                    var name = fn.ValueKind == JsonValueKind.Object ? ReadString(fn, "name") : null;
+                    if (string.IsNullOrEmpty(name)) continue;
+                    var args = fn.ValueKind == JsonValueKind.Object ? (ReadString(fn, "arguments") ?? "{}") : "{}";
+                    var id = ReadString(tc, "id") ?? Guid.NewGuid().ToString("N");
+                    toolCalls.Add(new AiToolCall { Id = id, Name = name, ArgumentsJson = args });
+                }
+            }
         }
 
         var finish = ReadString(choice, "finish_reason");
@@ -930,7 +1213,8 @@ public static class AiProtocolCodec
             Status = finish,
             Incomplete = IsLengthFinish(finish),
             Usage = ReadUsage(root, "usage", AiApiProtocol.OpenAiChatCompletions),
-            HttpStatus = httpStatus
+            HttpStatus = httpStatus,
+            ToolCalls = toolCalls
         };
     }
 
@@ -960,6 +1244,20 @@ public static class AiProtocolCodec
             error = LogSanitizer.Sanitize(ReadNestedErrorMessage(root) ?? ("Responses status=" + status));
         }
         var incomplete = status.Equals("incomplete", StringComparison.OrdinalIgnoreCase) || IsLengthFinish(incompleteReason);
+        var respCalls = new List<AiToolCall>();
+        if (root.TryGetProperty("output", out var outArr) && outArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in outArr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (!string.Equals(ReadString(item, "type"), "function_call", StringComparison.OrdinalIgnoreCase)) continue;
+                var name = ReadString(item, "name");
+                if (string.IsNullOrEmpty(name)) continue;
+                var id = ReadString(item, "call_id", "id") ?? Guid.NewGuid().ToString("N");
+                var args = ReadString(item, "arguments") ?? "{}";
+                respCalls.Add(new AiToolCall { Id = id, Name = name, ArgumentsJson = args });
+            }
+        }
         return new AiCompletionResult
         {
             Success = !failed,
@@ -971,7 +1269,8 @@ public static class AiProtocolCodec
             ErrorMessage = error,
             Incomplete = incomplete,
             Usage = ReadUsage(root, "usage", AiApiProtocol.OpenAiResponses),
-            HttpStatus = httpStatus
+            HttpStatus = httpStatus,
+            ToolCalls = respCalls
         };
     }
 
@@ -987,6 +1286,7 @@ public static class AiProtocolCodec
 
         var text = new StringBuilder();
         var reasoning = new StringBuilder();
+        var anthCalls = new List<AiToolCall>();
         if (root.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
         {
             foreach (var block in content.EnumerateArray())
@@ -997,6 +1297,14 @@ public static class AiProtocolCodec
                 {
                     var thinking = ReadString(block, "thinking");
                     if (!string.IsNullOrEmpty(thinking)) reasoning.Append(thinking);
+                }
+                else if (blockType == "tool_use")
+                {
+                    var name = ReadString(block, "name");
+                    if (string.IsNullOrEmpty(name)) continue;
+                    var id = ReadString(block, "id") ?? Guid.NewGuid().ToString("N");
+                    var inputJson = block.TryGetProperty("input", out var inEl) ? inEl.GetRawText() : "{}";
+                    anthCalls.Add(new AiToolCall { Id = id, Name = name, ArgumentsJson = inputJson });
                 }
             }
         }
@@ -1011,16 +1319,48 @@ public static class AiProtocolCodec
             Status = stop,
             Incomplete = IsLengthFinish(stop),
             Usage = ReadUsage(root, "usage", AiApiProtocol.AnthropicMessages),
-            HttpStatus = httpStatus
+            HttpStatus = httpStatus,
+            ToolCalls = anthCalls
         };
     }
 
     private static AiCompletionResult ParseGeminiFull(JsonElement root, int httpStatus)
     {
         if (TryErrorElement(root, out var err)) return AiCompletionResult.FromError(ErrorFromElement(httpStatus, root, err, AiApiProtocol.GeminiApi));
+        var gemCalls = new List<AiToolCall>();
+        if (root.TryGetProperty("candidates", out var cands) && cands.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var cand in cands.EnumerateArray())
+            {
+                if (!cand.TryGetProperty("content", out var cObj) || !cObj.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array) continue;
+                foreach (var part in parts.EnumerateArray())
+                {
+                    if (part.ValueKind != JsonValueKind.Object || !part.TryGetProperty("functionCall", out var fc) || fc.ValueKind != JsonValueKind.Object) continue;
+                    var name = ReadString(fc, "name");
+                    if (string.IsNullOrEmpty(name)) continue;
+                    var args = fc.TryGetProperty("args", out var argsEl) ? argsEl.GetRawText() : "{}";
+                    var sig = ReadString(part, "thoughtSignature");
+                    gemCalls.Add(new AiToolCall { Id = Guid.NewGuid().ToString("N"), Name = name, ArgumentsJson = args, ThoughtSignature = sig });
+                }
+            }
+        }
         var deltas = ParseGeminiChunk(root);
-        if (deltas.Count == 0) return AiCompletionResult.Fail("响应缺少 candidates", httpStatus);
-        return AiCompletionResult.Accumulate(httpStatus, deltas, false);
+        if (deltas.Count == 0 && gemCalls.Count == 0) return AiCompletionResult.Fail("响应缺少 candidates", httpStatus);
+        var acc = AiCompletionResult.Accumulate(httpStatus, deltas, false);
+        if (gemCalls.Count == 0) return acc;
+        return new AiCompletionResult
+        {
+            Success = acc.Success,
+            Text = acc.Text,
+            Reasoning = acc.Reasoning,
+            Refusal = acc.Refusal,
+            FinishReason = acc.FinishReason,
+            Status = acc.Status,
+            Incomplete = acc.Incomplete,
+            Usage = acc.Usage,
+            HttpStatus = acc.HttpStatus,
+            ToolCalls = gemCalls
+        };
     }
 
     private static List<AiStreamDelta> ParseChatChunk(JsonElement root)

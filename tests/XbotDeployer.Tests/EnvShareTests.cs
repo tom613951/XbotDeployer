@@ -194,6 +194,105 @@ internal static class EnvShareTests
             && hookSrc.Contains("if not any(_norm(p) == norm_shared for p in sys.path):", StringComparison.Ordinal)
             && hookSrc.Contains("    local_pywin32 = os.path.join", StringComparison.Ordinal));
 
+        // Regression: pre-warmed bare base python.exe (xbot_interpreter.py) calls sys.path.insert()
+        // without site.addsitedir(); the V1_2 deferred finder must attach shared_venv strictly between
+        // local venv and base site-packages while leaving unrelated bare Python invocations clean.
+        var realBasePy = EnvSharePaths.FindBasePythonTargets(EnvSharePaths.DetectAllVersionedInstallDirs())
+            .Select(t => t.PythonExePath).FirstOrDefault(File.Exists);
+        if (realBasePy is not null)
+        {
+            var simDir = newTempDir();
+            try
+            {
+                var simSharedRoot = Path.Combine(simDir, "shared_venv");
+                var pyTagOut = RunProcess(realBasePy, new[] { "-B", "-s", "-c", "import sys; print('py%d%d' % (sys.version_info[0], sys.version_info[1]))" }, "");
+                var simTag = pyTagOut.StdOut.Trim();
+                var simSharedSp = Path.Combine(simSharedRoot, simTag, "site-packages");
+                var simPthExtra = Path.Combine(simSharedSp, "extra_pth_dir");
+                var simAppDir = Path.Combine(simDir, "app");
+                var simVenv = Path.Combine(simAppDir, "venv");
+                var simLocalSp = Path.Combine(simVenv, "Lib", "site-packages");
+                var simVenvNoPth = Path.Combine(simDir, "app2", "venv");
+                var simLocalNoPthSp = Path.Combine(simVenvNoPth, "Lib", "site-packages");
+                Directory.CreateDirectory(Path.Combine(simSharedSp, "_sim_dateutil"));
+                Directory.CreateDirectory(Path.Combine(simSharedSp, "_sim_conflict"));
+                Directory.CreateDirectory(simPthExtra);
+                Directory.CreateDirectory(Path.Combine(simLocalSp, "_sim_conflict"));
+                Directory.CreateDirectory(simLocalNoPthSp);
+                File.WriteAllText(Path.Combine(simSharedSp, "_sim_dateutil", "__init__.py"), "VAL = 'from_shared'\n", Utf8NoBom);
+                File.WriteAllText(Path.Combine(simSharedSp, "_sim_conflict", "__init__.py"), "VER = '1.0-shared'\n", Utf8NoBom);
+                File.WriteAllText(Path.Combine(simSharedSp, "_sim_extra.pth"), "extra_pth_dir\n", Utf8NoBom);
+                File.WriteAllText(Path.Combine(simLocalSp, "_sim_conflict", "__init__.py"), "VER = '2.0-local'\n", Utf8NoBom);
+                File.WriteAllText(Path.Combine(simLocalSp, EnvShareConstants.PthFilename), GlobalHookManager.BuildAppPthContent(simSharedSp), Encoding.ASCII);
+                File.WriteAllText(Path.Combine(simVenvNoPth, "pyvenv.cfg"), "home = C:\\fake\n", Utf8NoBom);
+                var simHookPath = Path.Combine(simDir, "_test_hook.py");
+                File.WriteAllText(simHookPath, GlobalHookManager.BuildHookPythonSource(simSharedRoot), Utf8NoBom);
+
+                // Mode 1: pth-attached app venv injected into bare python.exe
+                var simScript1 = string.Join("\n", new[]
+                {
+                    "import json, os, sys, runpy",
+                    "base_sp_raw = os.path.join(sys.base_prefix, 'Lib', 'site-packages')",
+                    "base_sp = os.path.normcase(os.path.abspath(base_sp_raw))",
+                    "if all(os.path.normcase(os.path.abspath(p)) != base_sp for p in sys.path if p): sys.path.append(base_sp_raw)",
+                    $"os.environ['SHADOWBOT_SHARED_ROOT'] = {GlobalHookManager.ToPythonAsciiJsonLiteral(simSharedRoot)}",
+                    $"runpy.run_path({GlobalHookManager.ToPythonAsciiJsonLiteral(simHookPath)})",
+                    "shared_sp = os.path.normcase(os.path.abspath(os.path.join(os.environ['SHADOWBOT_SHARED_ROOT'], 'py%d%d' % (sys.version_info[0], sys.version_info[1]), 'site-packages')))",
+                    "before_clean = all(os.path.normcase(os.path.abspath(p)) != shared_sp for p in sys.path if p)",
+                    $"local_sp_raw = {GlobalHookManager.ToPythonAsciiJsonLiteral(simLocalSp)}",
+                    "local_sp = os.path.normcase(os.path.abspath(local_sp_raw))",
+                    "idx = next(i for i, p in enumerate(sys.path) if p and os.path.normcase(os.path.abspath(p)) == base_sp)",
+                    "sys.path.insert(idx, local_sp_raw)",
+                    "import _sim_dateutil, _sim_conflict",
+                    "norm = [os.path.normcase(os.path.abspath(p)) if p else '' for p in sys.path]",
+                    "li, si, bi = norm.index(local_sp), norm.index(shared_sp), norm.index(base_sp)",
+                    $"ei = norm.index(os.path.normcase(os.path.abspath({GlobalHookManager.ToPythonAsciiJsonLiteral(simPthExtra)})))",
+                    "print(json.dumps({'before_clean': before_clean, 'order_ok': 0 <= li < si < ei < bi, 'dateutil': _sim_dateutil.VAL, 'conflict': _sim_conflict.VER}))",
+                });
+                var (rc1, out1, err1) = RunProcess(realBasePy, new[] { "-B", "-s", "-S", "-c", "import sys; exec(sys.stdin.read())" }, simScript1);
+                var ok1 = false;
+                if (rc1 == 0)
+                {
+                    using var d1 = JsonDocument.Parse(out1.Trim());
+                    var r1 = d1.RootElement;
+                    ok1 = r1.GetProperty("before_clean").GetBoolean()
+                        && r1.GetProperty("order_ok").GetBoolean()
+                        && r1.GetProperty("dateutil").GetString() == "from_shared"
+                        && r1.GetProperty("conflict").GetString() == "2.0-local";
+                }
+                check($"GlobalHookManager V1_2 bare-engine deferred hook (pth app: clean before, order, dateutil, local override, .pth extra) [{err1.Trim()}]", ok1);
+
+                // Mode 2: global-hook-only app (no zzz_shadowbot_shared.pth) under xbot_interpreter
+                var simScript2 = string.Join("\n", new[]
+                {
+                    "import json, os, sys, runpy, types",
+                    "base_sp_raw = os.path.join(sys.base_prefix, 'Lib', 'site-packages')",
+                    "base_sp = os.path.normcase(os.path.abspath(base_sp_raw))",
+                    "if all(os.path.normcase(os.path.abspath(p)) != base_sp for p in sys.path if p): sys.path.append(base_sp_raw)",
+                    $"os.environ['SHADOWBOT_SHARED_ROOT'] = {GlobalHookManager.ToPythonAsciiJsonLiteral(simSharedRoot)}",
+                    $"runpy.run_path({GlobalHookManager.ToPythonAsciiJsonLiteral(simHookPath)})",
+                    "sys.modules['xbot_interpreter'] = types.ModuleType('xbot_interpreter')",
+                    $"local_sp_raw = {GlobalHookManager.ToPythonAsciiJsonLiteral(simLocalNoPthSp)}",
+                    "idx = next(i for i, p in enumerate(sys.path) if p and os.path.normcase(os.path.abspath(p)) == base_sp)",
+                    "sys.path.insert(idx, local_sp_raw)",
+                    "import _sim_dateutil",
+                    "print(json.dumps({'dateutil': _sim_dateutil.VAL}))",
+                });
+                var (rc2, out2, err2) = RunProcess(realBasePy, new[] { "-B", "-s", "-S", "-c", "import sys; exec(sys.stdin.read())" }, simScript2);
+                var ok2 = false;
+                if (rc2 == 0)
+                {
+                    using var d2 = JsonDocument.Parse(out2.Trim());
+                    ok2 = d2.RootElement.GetProperty("dateutil").GetString() == "from_shared";
+                }
+                check($"GlobalHookManager V1_2 bare-engine deferred hook (global-hook-only app under xbot_interpreter) [{err2.Trim()}]", ok2);
+            }
+            finally
+            {
+                DeleteTempDirSafe(simDir);
+            }
+        }
+
         var pthBytes = Encoding.ASCII.GetBytes(EnvShareConstants.GlobalHookPthContent);
         var pthSha = Convert.ToHexStringLower(SHA256.HashData(pthBytes));
         check("GlobalHookManager .pth exact length 30 B and SHA-256 parity",
@@ -881,7 +980,7 @@ internal static class EnvShareTests
                 MigratedPackages = [new ManifestMigratedPackage { NormName = "evil", Name = "evil", Version = "1", DistInfo = "..\\..\\evil.dist-info" }]
             };
             SharedPoolEngine.SaveManifest(travRoot, m);
-            var rbTrav = SharedPoolEngine.RollbackAsync(new RollbackOptions(RootDir: travRoot, All: true, Force: true)).GetAwaiter().GetResult();
+            var rbTrav = SharedPoolEngine.RollbackAsync(new RollbackOptions(RootDir: travRoot, InstallDir: instParent, All: true, Force: true)).GetAwaiter().GetResult();
             check("P1 Rollback rejects path-traversal dist_info safely", rbTrav.ExitCode != 0 && rbTrav.Errors.Any(e => e.Contains("非法", StringComparison.Ordinal)));
         }
         finally

@@ -9,6 +9,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -54,6 +55,7 @@ public partial class AiSettingsWindow : FluentWindow
     private readonly ICollectionView _skillsView;
 
     private string? _activeProfileId;
+    private AiAgentSettings _agentSettings = new();
     private ProfileListItem? _currentItem;
     private string _modelFilterTag = "ALL";
     private string _skillFilterTag = "ALL";
@@ -120,6 +122,7 @@ public partial class AiSettingsWindow : FluentWindow
     private void AiSettingsWindow_Loaded(object sender, RoutedEventArgs e)
     {
         LoadConfig();
+        LoadAgentSettingsUi();
         LoadSkills();
         UiMotion.FadeIn(MainTabs, 180, 6);
     }
@@ -782,7 +785,8 @@ public partial class AiSettingsWindow : FluentWindow
             {
                 SchemaVersion = 1,
                 ActiveProfileId = _activeProfileId,
-                Profiles = _profileItems.Select(i => i.Profile.Clone()).ToList()
+                Profiles = _profileItems.Select(i => i.Profile.Clone()).ToList(),
+                Agent = _agentSettings.Clone()
             };
             _configStore.Save(data);
             SavedChanges = true;
@@ -2459,6 +2463,154 @@ public partial class AiSettingsWindow : FluentWindow
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
         }
+    }
+
+    private void LoadAgentSettingsUi()
+    {
+        try { _agentSettings = _configStore.Load().Agent.Clone(); }
+        catch { _agentSettings = new AiAgentSettings(); }
+        TxtRepoUrl.Text = string.IsNullOrWhiteSpace(_agentSettings.RepositoryUrl) ? AiProtocolDefaults.DefaultRepositoryUrl : _agentSettings.RepositoryUrl;
+        PwdGitHubToken.Password = _agentSettings.GitHubToken;
+        ChkEnableTools.IsChecked = _agentSettings.EnableTools;
+        ChkAllowReadLocal.IsChecked = _agentSettings.Permissions.AllowReadLocal;
+        ChkAllowReadGitHub.IsChecked = _agentSettings.Permissions.AllowReadGitHub;
+        ChkAllowLocalWrite.IsChecked = _agentSettings.Permissions.AllowLocalWrite;
+        ChkAllowGitHubWrite.IsChecked = _agentSettings.Permissions.AllowGitHubWrite;
+        TxtMaxToolRounds.Text = Math.Clamp(_agentSettings.Permissions.MaxToolRounds, 1, 20).ToString(CultureInfo.InvariantCulture);
+        TxtMcpPort.Text = (_agentSettings.Mcp.Port is >= 1 and <= 65535 ? _agentSettings.Mcp.Port : AiProtocolDefaults.DefaultMcpPort).ToString(CultureInfo.InvariantCulture);
+        PwdMcpAuthToken.Password = _agentSettings.Mcp.AuthToken;
+        RefreshMcpStatusUi();
+    }
+
+    private bool ReadAgentSettingsFromUi(out string error)
+    {
+        error = "";
+        var repoUrl = TxtRepoUrl.Text.Trim();
+        if (!GitHubRepoClient.TryParseRepo(repoUrl, out _, out _, out var repoErr))
+        {
+            error = repoErr;
+            return false;
+        }
+        if (!int.TryParse(TxtMaxToolRounds.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var rounds) || rounds is < 1 or > 20)
+        {
+            error = "最大工具轮次需为 1..20 的整数。";
+            return false;
+        }
+        if (!int.TryParse(TxtMcpPort.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
+        {
+            error = "MCP HTTP 端口需为 1..65535 的整数。";
+            return false;
+        }
+        _agentSettings.RepositoryUrl = repoUrl;
+        if (!string.IsNullOrEmpty(PwdGitHubToken.Password) || !_agentSettings.GitHubTokenDecryptFailed)
+        {
+            _agentSettings.GitHubToken = PwdGitHubToken.Password;
+        }
+        _agentSettings.EnableTools = ChkEnableTools.IsChecked == true;
+        _agentSettings.Permissions.AllowReadLocal = ChkAllowReadLocal.IsChecked == true;
+        _agentSettings.Permissions.AllowReadGitHub = ChkAllowReadGitHub.IsChecked == true;
+        _agentSettings.Permissions.AllowLocalWrite = ChkAllowLocalWrite.IsChecked == true;
+        _agentSettings.Permissions.AllowGitHubWrite = ChkAllowGitHubWrite.IsChecked == true;
+        _agentSettings.Permissions.MaxToolRounds = rounds;
+        _agentSettings.Mcp.Port = port;
+        if (!string.IsNullOrEmpty(PwdMcpAuthToken.Password) || !_agentSettings.Mcp.AuthTokenDecryptFailed)
+        {
+            _agentSettings.Mcp.AuthToken = PwdMcpAuthToken.Password;
+        }
+        return true;
+    }
+
+    private void RefreshMcpStatusUi()
+    {
+        var running = App.SharedMcpHttpHost?.IsRunning == true;
+        TxtMcpStatus.Text = running ? $"运行中：{App.SharedMcpHttpHost!.EndpointUrl}" : "未启动";
+        BtnToggleMcpHttp.Content = running ? "停止 HTTP MCP" : "启动 HTTP MCP";
+    }
+
+    private void BtnSaveAgentSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ReadAgentSettingsFromUi(out var err))
+        {
+            LblAgentStatus.Text = err;
+            return;
+        }
+        try
+        {
+            var data = _configStore.Load();
+            data.Agent = _agentSettings.Clone();
+            _configStore.Save(data);
+            WindowCoordinator.NotifyAiConfigChanged();
+            LblAgentStatus.Text = $"已加密保存至 {_configStore.ConfigPath}（工具权限与 MCP 同步生效）。";
+        }
+        catch (Exception ex)
+        {
+            LblAgentStatus.Text = $"保存失败：{ex.Message}";
+        }
+    }
+
+    private void BtnToggleMcpHttp_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (App.SharedMcpHttpHost?.IsRunning == true)
+            {
+                App.SharedMcpHttpHost.Dispose();
+                App.SharedMcpHttpHost = null;
+                LblAgentStatus.Text = "已停止本机 HTTP MCP 服务。";
+                RefreshMcpStatusUi();
+                return;
+            }
+            if (!ReadAgentSettingsFromUi(out var err))
+            {
+                LblAgentStatus.Text = err;
+                return;
+            }
+            var data = _configStore.Load();
+            _agentSettings.Mcp.Enabled = true;
+            data.Agent = _agentSettings.Clone();
+            _configStore.Save(data);
+            var server = App.CreateConfiguredMcpServer();
+            var host = new McpHttpHost(server, _agentSettings.Mcp.Port);
+            host.Start();
+            App.SharedMcpHttpHost = host;
+            LblAgentStatus.Text = $"已启动 MCP {McpServer.LatestProtocolVersion} Streamable HTTP：{host.EndpointUrl}";
+            RefreshMcpStatusUi();
+        }
+        catch (Exception ex)
+        {
+            LblAgentStatus.Text = $"切换 MCP HTTP 服务失败：{ex.Message}";
+            RefreshMcpStatusUi();
+        }
+    }
+
+    private void BtnCopyMcpStdioConfig_Click(object sender, RoutedEventArgs e)
+    {
+        var exe = Environment.ProcessPath ?? "XbotDeployer.exe";
+        var cfg = JsonSerializer.Serialize(new
+        {
+            mcpServers = new
+            {
+                xbotdeployer = new { command = exe, args = new[] { "--mcp-stdio" } }
+            }
+        }, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        Clipboard.SetText(cfg);
+        LblAgentStatus.Text = "已复制 MCP stdio 配置 JSON 到剪贴板。";
+    }
+
+    private void BtnCopyMcpHttpConfig_Click(object sender, RoutedEventArgs e)
+    {
+        var port = int.TryParse(TxtMcpPort.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var p) && p is >= 1 and <= 65535
+            ? p : AiProtocolDefaults.DefaultMcpPort;
+        var url = $"http://127.0.0.1:{port}/mcp";
+        var serverObj = string.IsNullOrEmpty(PwdMcpAuthToken.Password)
+            ? (object)new { url }
+            : new { url, headers = new Dictionary<string, string> { ["Authorization"] = "Bearer <你的令牌>" } };
+        var cfg = JsonSerializer.Serialize(new
+        {
+            mcpServers = new { xbotdeployer = serverObj }
+        }, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        Clipboard.SetText(cfg);
+        LblAgentStatus.Text = "已复制 MCP Streamable HTTP 配置 JSON 到剪贴板（令牌使用占位符）。";
     }
 
     private sealed class ProfileListItem(AiModelProfile profile, bool isDefault)

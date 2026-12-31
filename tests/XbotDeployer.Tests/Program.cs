@@ -585,6 +585,7 @@ Check("WindowCoordinator broadcasts live cross-window sync events cleanly",
 
 EnvShareTests.RunAll(Check, NewTempDir);
 AiTests.RunAll(Check);
+McpAndToolsTests.RunAll(Check, NewTempDir);
 
 Console.WriteLine(failed == 0 ? $"ALL {total} CHECKS PASSED" : $"{failed}/{total} CHECKS FAILED");
 return failed == 0 ? 0 : 1;

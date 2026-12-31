@@ -1805,6 +1805,13 @@ public partial class EnvShareWindow : FluentWindow
     {
         var targetError = entry?.ToPlainLine() ?? CardLog.GetLatestDiagnosableEntry()?.ToPlainLine();
         var recentLogs = CardLog.ExportRecentLogs(80);
+        var runtimeExcerpt = ShadowBotLogReader.ReadRecentErrorsSummary(_rootDir, includeEngineLog: true, maxChars: 4000);
+        if (!string.IsNullOrWhiteSpace(runtimeExcerpt))
+        {
+            recentLogs = string.IsNullOrWhiteSpace(recentLogs)
+                ? runtimeExcerpt
+                : recentLogs + "\n\n" + runtimeExcerpt;
+        }
         WindowCoordinator.OpenAiDiagnose(
             scope: AiSkillScope.EnvShare,
             targetError: targetError,

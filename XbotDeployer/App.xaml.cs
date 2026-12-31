@@ -5,7 +5,9 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using System.Text;
 using XbotDeployer.Core;
+using XbotDeployer.Core.Ai;
 using XbotDeployer.Core.EnvShare;
 
 namespace XbotDeployer;
@@ -83,7 +85,7 @@ public partial class App : Application
         e.SetObserved();
     }
 
-    internal enum CliMode { None, Help, Apply, InstallHook, UninstallHook, Verify }
+    internal enum CliMode { None, Help, Apply, InstallHook, UninstallHook, Verify, McpStdio, McpHttp }
 
     internal sealed class CliArgs
     {
@@ -101,6 +103,16 @@ public partial class App : Application
         public string? RootDir { get; set; }
         public string? InstallDir { get; set; }
         public string? AppPrefix { get; set; }
+        public int? McpPort { get; set; }
+    }
+
+    internal static McpHttpHost? SharedMcpHttpHost { get; set; }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { SharedMcpHttpHost?.Dispose(); } catch { }
+        SharedMcpHttpHost = null;
+        base.OnExit(e);
     }
 
     internal readonly record struct CliParseResult(bool IsCli, CliArgs Args, string? Error);
@@ -123,6 +135,22 @@ public partial class App : Application
             else if (lower is "--env-share-apply" or "--env-sync") { parsed.Mode = CliMode.Apply; sawAnyCliFlag = true; }
             else if (lower == "--install-hook") { parsed.Mode = CliMode.InstallHook; sawAnyCliFlag = true; }
             else if (lower == "--uninstall-hook") { parsed.Mode = CliMode.UninstallHook; sawAnyCliFlag = true; }
+            else if (lower == "--mcp-stdio") { parsed.Mode = CliMode.McpStdio; sawAnyCliFlag = true; }
+            else if (lower == "--mcp-http") { parsed.Mode = CliMode.McpHttp; sawAnyCliFlag = true; }
+            else if (lower == "--port")
+            {
+                sawAnyCliFlag = true;
+                if (i + 1 >= args.Length || !int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var mp) || mp is < 1 or > 65535)
+                    error ??= "参数 --port 需要 1..65535 的整数。";
+                else parsed.McpPort = mp;
+            }
+            else if (lower.StartsWith("--port=", StringComparison.Ordinal))
+            {
+                sawAnyCliFlag = true;
+                if (!int.TryParse(a[7..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var mp) || mp is < 1 or > 65535)
+                    error ??= "参数 --port= 需要 1..65535 的整数。";
+                else parsed.McpPort = mp;
+            }
             else if (lower == "--verify") { sawVerifyFlag = true; sawAnyCliFlag = true; }
             else if (lower is "--quiet" or "-q") { parsed.Quiet = true; sawAnyCliFlag = true; }
             else if (lower == "--dry-run") { parsed.DryRun = true; sawAnyCliFlag = true; }
@@ -204,7 +232,7 @@ public partial class App : Application
 
         if (parsed.Mode == CliMode.None && sawAnyCliFlag && error is null)
         {
-            error = "缺少主操作命令（--env-share-apply / --install-hook / --uninstall-hook / --verify / --help）。";
+            error = "缺少主操作命令（--env-share-apply / --install-hook / --uninstall-hook / --verify / --mcp-stdio / --mcp-http / --help）。";
         }
 
         var isCli = parsed.Mode != CliMode.None || error is not null;
@@ -213,7 +241,7 @@ public partial class App : Application
 
     private static int RunCliCommand(CliArgs cli)
     {
-        if (!cli.Quiet)
+        if (!cli.Quiet && cli.Mode != CliMode.McpStdio)
         {
             try { AttachConsole(ATTACH_PARENT_PROCESS); } catch { }
         }
@@ -229,6 +257,29 @@ public partial class App : Application
                     WriteOut("  --install-hook    [--dry-run] [--quiet] [--root DIR] [--install-dir DIR]");
                     WriteOut("  --uninstall-hook  [--dry-run] [--quiet] [--install-dir DIR]");
                     WriteOut("  --verify          [--deep-import] [--quiet] [--app UUID] [--root DIR] [--install-dir DIR]");
+                    WriteOut("  --mcp-stdio       [--root DIR] [--install-dir DIR]   (MCP 2026-07-28 stdio 服务)");
+                    WriteOut("  --mcp-http        [--port N] [--root DIR] [--install-dir DIR]   (MCP 2026-07-28 Streamable HTTP, 127.0.0.1)");
+                    return EnvShareExitCodes.Success;
+                }
+                case CliMode.McpStdio:
+                {
+                    var server = CreateConfiguredMcpServer(cli.RootDir, cli.InstallDir);
+                    using var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+                    using var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { NewLine = "\n", AutoFlush = true };
+                    server.RunStdioAsync(stdin, stdout).GetAwaiter().GetResult();
+                    return EnvShareExitCodes.Success;
+                }
+                case CliMode.McpHttp:
+                {
+                    var cfg = new AiConfigStore().Load();
+                    var port = cli.McpPort ?? cfg.Agent.Mcp.Port;
+                    var server = CreateConfiguredMcpServer(cli.RootDir, cli.InstallDir);
+                    using var host = new McpHttpHost(server, port);
+                    host.Start();
+                    if (!cli.Quiet) WriteOut($"[mcp-http] listening on {host.EndpointUrl} (MCP {McpServer.LatestProtocolVersion})");
+                    using var exitEvent = new System.Threading.ManualResetEventSlim(false);
+                    Console.CancelKeyPress += (_, ev) => { ev.Cancel = true; exitEvent.Set(); };
+                    exitEvent.Wait();
                     return EnvShareExitCodes.Success;
                 }
                 case CliMode.InstallHook:
@@ -323,6 +374,24 @@ public partial class App : Application
             }
         }
         return report.AllPassed ? EnvShareExitCodes.Success : EnvShareExitCodes.Error;
+    }
+
+    internal static McpServer CreateConfiguredMcpServer(string? rootDir = null, string? installDir = null)
+    {
+        var store = new AiConfigStore();
+        return new McpServer(() =>
+        {
+            var cfg = store.Load();
+            var secrets = new System.Collections.Generic.List<string>();
+            foreach (var p in cfg.Profiles) if (!string.IsNullOrEmpty(p.ApiKey)) secrets.Add(p.ApiKey);
+            return new XbotToolContext
+            {
+                AgentSettings = cfg.Agent,
+                ShadowBotRoot = rootDir,
+                InstallDir = installDir,
+                ExplicitSecrets = secrets
+            };
+        });
     }
 
     internal static bool ShouldAppendQuietSyncLog(bool quiet, bool dryRun, bool skippedBecauseRunning)

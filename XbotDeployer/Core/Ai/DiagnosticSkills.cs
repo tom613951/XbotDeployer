@@ -682,12 +682,12 @@ description: Program Files 权限、UAC 1223、跨账户 root、schtasks 和验�
 scope: envshare
 priority: 58
 always_on: false
-triggers: UAC, 1223, Program Files, _shadowbot_shared_hook, pywin32, schtasks, ShadowBotEnvShareSync, EnvVerifier, PEP, --root, 提权, zzz_shadowbot
+triggers: UAC, 1223, Program Files, _shadowbot_shared_hook, pywin32, schtasks, ShadowBotEnvShareSync, EnvVerifier, PEP, --root, 提权, zzz_shadowbot, dateutil, ModuleNotFoundError, ImportError, xbot_interpreter, BareEngineOk, V1_1, V1_2, 预热, 延迟挂钩
 ---
 
 # 全局挂钩、提权与计划任务
 
-挂钩文件在基础 Python 的 site-packages：_shadowbot_shared_hook.py 和 zzz_shadowbot_shared_hook.pth。标记是 SHADOWBOT_ENV_SHARE_GLOBAL_HOOK_V1_1。挂钩还要排列 pywin32_system32，本地和 shared_sp 两条路径都要对齐。
+挂钩文件在基础 Python 的 site-packages：_shadowbot_shared_hook.py 和 zzz_shadowbot_shared_hook.pth。标记是 SHADOWBOT_ENV_SHARE_GLOBAL_HOOK_V1_2。挂钩还要排列 pywin32_system32，本地和 shared_sp 两条路径都要对齐。
 
 - 创建共享池目录权限不足或失败：结果带 PermissionDenied。
 - 写入全局挂钩权限不足或失败：Program Files 不可写，应提权。删除挂钩同样。
@@ -708,7 +708,13 @@ triggers: UAC, 1223, Program Files, _shadowbot_shared_hook, pywin32, schtasks, S
 
 任务状态要区分 PointsToCurrentExe 和 PointsToLegacyPython。界面可以把旧的脚本任务换成当前 exe。不要把整份 RawXml 贴进诊断。
 
-验证：探针无输出会变成探针输出解析失败。sys.path 优先级异常会给出 local、shared、base。xbot_interpreter.py 第 204 行基底路径索引失败要单独看。pip --version 失败含超时。深度导入失败会列出 cv2、numpy、pandas、pywin32 等候选。裸基础 Python 必须保持未改动。摘要是环境健康验证全部通过，或环境健康验证发现异常。
+验证：探针无输出会变成探针输出解析失败。sys.path 优先级异常会给出 local、shared、base。xbot_interpreter.py 第 204 行基底路径索引失败要单独看。pip --version 失败含超时。深度导入失败会列出 cv2、numpy、pandas、pywin32、dateutil 等候选。无应用注入时的裸基础 Python 必须保持未改动。摘要是环境健康验证全部通过，或环境健康验证发现异常。
+
+预热裸引擎与 ModuleNotFoundError（如找不到 dateutil）：
+- 影刀运行时会预热裸基础 python.exe 运行 xbot_interpreter.py（启动期 sys.prefix == sys.base_prefix），并在 _insert_sys_path() 中仅调用 sys.path.insert() 而不执行 site.addsitedir()，导致应用 venv 下的 zzz_shadowbot_shared.pth 不会被执行。
+- 旧版 V1_1 全局挂钩遇到裸基础 Python 会直接 return，造成共享池对预热引擎完全不可见（而 pip 和旧版 EnvVerifier 走 venv\Scripts\python.exe，会产生假通过）。
+- V1_2 全局挂钩通过一次性 _DeferredSharedVenvFinder 在 _insert_sys_path() 注入应用 venv site-packages 后，把 shared_venv 严格插入 local venv 与 base site-packages 之间（保证 local > shared > base，不遮蔽本地冲突保留版本），同时保持普通裸 Python 干净。
+- 排查此类问题时：先调用 shadowbot_read_runtime_logs 看真实 Traceback，再调用 env_share_status / env_share_verify 检查挂钩版本与 BareEngineOk；若为旧版或缺失，建议/执行 env_share_install_hook 升级至 V1_2，或核对 github_read_file 与提交 Issue/PR（仅在权限允许且用户确认后）。
 
 版本比较按 PEP 440，不是字符串比较。共享池还原会沿着 METADATA 的 Requires-Dist 补传递依赖，并跳过带 extra 条件的可选依赖（PEP 508 标记）。
 """;

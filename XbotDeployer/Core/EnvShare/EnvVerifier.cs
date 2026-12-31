@@ -127,6 +127,31 @@ public static class EnvVerifier
         "print(json.dumps(out, ensure_ascii=False))",
     });
 
+    private static readonly string BareEngineProbeCode = string.Join("\n", new[]
+    {
+        "import importlib.util, json, os, sys, types",
+        "payload = json.loads(sys.stdin.read())",
+        "local_sp = os.path.normcase(os.path.abspath(payload['local_sp']))",
+        "shared_sp = os.path.normcase(os.path.abspath(payload['shared_sp']))",
+        "base_subdir = payload['base_subdir']",
+        "expected_base_sp_raw = os.getcwd() + '\\\\' + base_subdir + '\\\\lib\\\\site-packages'",
+        "expected_base_sp_norm = os.path.normcase(os.path.abspath(expected_base_sp_raw))",
+        "before_norm = [os.path.normcase(os.path.abspath(p)) if p else '' for p in sys.path]",
+        "before_clean = (shared_sp not in before_norm)",
+        "insert_index = sys.path.index(expected_base_sp_raw)",
+        "sys_path_list = [p for p in [payload.get('app_dir'), payload.get('ext_dir'), payload['local_sp']] if p]",
+        "for p in reversed(sys_path_list):",
+        "    sys.path.insert(insert_index, p)",
+        "sys.modules.setdefault('xbot_interpreter', types.ModuleType('xbot_interpreter'))",
+        "importlib.util.find_spec('__shadowbot_env_share_probe__')",
+        "after_norm = [os.path.normcase(os.path.abspath(p)) if p else '' for p in sys.path]",
+        "local_idx = after_norm.index(local_sp) if local_sp in after_norm else -1",
+        "shared_idx = after_norm.index(shared_sp) if shared_sp in after_norm else -1",
+        "base_idx = after_norm.index(expected_base_sp_norm) if expected_base_sp_norm in after_norm else -1",
+        "order_ok = before_clean and (0 <= local_idx < shared_idx < base_idx)",
+        "print(json.dumps({'before_clean': before_clean, 'order_ok': order_ok, 'local_idx': local_idx, 'shared_idx': shared_idx, 'base_idx': base_idx}))",
+    });
+
     public static async Task<EnvVerifyReport> VerifyAsync(
         string? rootDir = null,
         string? installDir = null,
@@ -372,6 +397,64 @@ public static class EnvVerifier
             var failedImports = importResults.Where(r => !r.Ok).Select(r => r.ModuleName).ToList();
             if (failedImports.Count > 0) errors.Add($"深度导入失败: {string.Join(", ", failedImports)}");
 
+            bool? bareEngineOk = null;
+            var basePyExe = !string.IsNullOrWhiteSpace(a.PyvenvHome)
+                ? Path.Combine(a.PyvenvHome.TrimEnd('\\', '/'), "python.exe")
+                : null;
+            if ((a.SharedAttached || hookActive) && !string.IsNullOrEmpty(basePyExe) && Win32FsInterop.FileExistsLong(basePyExe))
+            {
+                var barePayload = JsonSerializer.Serialize(new
+                {
+                    app_dir = a.AppDir,
+                    ext_dir = a.ExtDir,
+                    local_sp = a.SitePackagesDir,
+                    shared_sp = poolSpCand,
+                    base_subdir = baseSubdir,
+                });
+                var bareProc = await RunPythonAsync(
+                    basePyExe,
+                    new[] { "-B", "-s", "-c", BareEngineProbeCode },
+                    cwd: runCwd,
+                    stdinUtf8: barePayload,
+                    timeout: TimeSpan.FromSeconds(15),
+                    ct: ct).ConfigureAwait(false);
+                if (bareProc.ExitCode != 0 || bareProc.TimedOut)
+                {
+                    bareEngineOk = false;
+                    var bDetail = bareProc.TimedOut ? "超时 (15s)"
+                        : Truncate(string.IsNullOrWhiteSpace(bareProc.StdErr) ? bareProc.StdOut : bareProc.StdErr, 160);
+                    errors.Add($"预热裸引擎 (xbot_interpreter) 探针失败: {bDetail}");
+                }
+                else
+                {
+                    try
+                    {
+                        var bLines = bareProc.StdOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                        using var bDoc = JsonDocument.Parse(bLines[^1]);
+                        var bRoot = bDoc.RootElement;
+                        var bClean = GetBool(bRoot, "before_clean");
+                        var bOrderOk = GetBool(bRoot, "order_ok");
+                        var bLocal = GetInt(bRoot, "local_idx", -1);
+                        var bShared = GetInt(bRoot, "shared_idx", -1);
+                        var bBase = GetInt(bRoot, "base_idx", -1);
+                        bareEngineOk = bClean && bOrderOk;
+                        if (!bClean)
+                        {
+                            errors.Add("预热裸引擎启动时 sys.path 已被共享池污染");
+                        }
+                        else if (!bOrderOk)
+                        {
+                            errors.Add($"预热裸引擎 (xbot_interpreter) 未能按优先级挂载共享池 (local={bLocal}, shared={bShared}, base={bBase})，请升级全局挂钩至 {EnvShareConstants.GlobalHookMarker}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        bareEngineOk = false;
+                        errors.Add($"预热裸引擎探针输出解析失败: {ex.Message}");
+                    }
+                }
+            }
+
             var passed = errors.Count == 0;
             if (!passed) allPassed = false;
 
@@ -381,7 +464,7 @@ public static class EnvVerifier
                 sysPathOk, localIdx, sharedIdx, baseIdx,
                 xbot204Ok, pipOk, pipVer, installedCount,
                 missingDeps, verMismatches, importResults,
-                errors, warnings));
+                errors, warnings, bareEngineOk));
         }
 
         progress?.Report(new EnvShareProgress("verify", Math.Max(1, totalSteps), Math.Max(1, totalSteps),

@@ -173,6 +173,13 @@ public partial class AiDiagnoseWindow : FluentWindow
                 secrets.Add(item.Profile.ApiKey);
             }
         }
+        try
+        {
+            var ag = _configStore.Load().Agent;
+            if (!string.IsNullOrWhiteSpace(ag.GitHubToken)) secrets.Add(ag.GitHubToken);
+            if (!string.IsNullOrWhiteSpace(ag.Mcp.AuthToken)) secrets.Add(ag.Mcp.AuthToken);
+        }
+        catch { }
         return secrets;
     }
 
@@ -380,9 +387,39 @@ public partial class AiDiagnoseWindow : FluentWindow
             ApplyDelta(delta);
         });
 
+        var toolStatus = new Progress<string>(msg =>
+        {
+            if (_isClosed || !ReferenceEquals(_analyzeCts, myCts)) return;
+            LblRunStatus.Text = msg;
+        });
+
+        AiAgentSettings agentCfg;
+        try { agentCfg = _configStore.Load().Agent ?? new AiAgentSettings(); }
+        catch { agentCfg = new AiAgentSettings(); }
+        var toolCtx = new XbotToolContext
+        {
+            AgentSettings = agentCfg,
+            ShadowBotRoot = _shadowBotRoot,
+            ExplicitSecrets = secrets,
+            ConfirmWriteAsync = (def, argsJson, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Dispatcher.InvokeAsync(() =>
+                {
+                    if (_isClosed) return false;
+                    var preview = argsJson.Length > 600 ? argsJson[..600] + "..." : argsJson;
+                    return Dialogs.Confirm(
+                        $"内置 AI 请求执行写操作工具：{def.Title} ({def.Name})\n\n参数预览：\n{preview}\n\n是否允许执行？",
+                        "确认 AI 写操作");
+                }, DispatcherPriority.Normal, token).Task;
+            }
+        };
+
         try
         {
-            var result = await _aiClient.SendAsync(profile, messages, progress, ct);
+            var result = agentCfg.EnableTools && XbotToolRegistry.GetPermittedTools(agentCfg.Permissions).Count > 0
+                ? await _aiClient.SendWithToolsAsync(profile, messages, toolCtx, toolStatus, progress, ct)
+                : await _aiClient.SendAsync(profile, messages, progress, ct);
             sw.Stop();
             _renderTimer.Stop();
             if (_isClosed) return;

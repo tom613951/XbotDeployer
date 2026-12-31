@@ -119,23 +119,26 @@ public sealed class AiConfigStore
             data.ActiveProfileId = active.GetString();
         }
 
-        if (!root.TryGetProperty("profiles", out var profiles) || profiles.ValueKind != JsonValueKind.Array)
+        var failed = 0;
+        if (root.TryGetProperty("profiles", out var profiles) && profiles.ValueKind == JsonValueKind.Array)
         {
-            return data;
+            foreach (var item in profiles.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var profile = ReadProfile(item, ref failed);
+                if (profile is not null) data.Profiles.Add(profile);
+            }
         }
 
-        var failed = 0;
-        foreach (var item in profiles.EnumerateArray())
+        if (root.TryGetProperty("agent", out var agentEl) && agentEl.ValueKind == JsonValueKind.Object)
         {
-            if (item.ValueKind != JsonValueKind.Object) continue;
-            var profile = ReadProfile(item, ref failed);
-            if (profile is not null) data.Profiles.Add(profile);
+            data.Agent = ReadAgentSettings(agentEl, ref failed);
         }
 
         if (failed > 0)
         {
             HasKeyDecryptWarning = true;
-            KeyDecryptWarning = $"{failed} 个 API Key 无法用当前 Windows 用户解密，已留空且不会在下次保存时删除原密文。";
+            KeyDecryptWarning = $"{failed} 个密钥/令牌无法用当前 Windows 用户解密，已留空且不会在下次保存时删除原密文。";
         }
 
         return data;
@@ -212,6 +215,7 @@ public sealed class AiConfigStore
             }
 
             writer.WriteEndArray();
+            WriteAgentSettings(writer, data.Agent ?? new AiAgentSettings());
             writer.WriteEndObject();
         }
 
@@ -237,21 +241,103 @@ public sealed class AiConfigStore
         writer.WriteEndObject();
     }
 
-    private static string ProtectForDisk(AiModelProfile profile)
+    private static AiAgentSettings ReadAgentSettings(JsonElement el, ref int failed)
     {
-        if (!string.IsNullOrEmpty(profile.ApiKey))
+        var agent = new AiAgentSettings
         {
-            var cipher = CommonUtil.ProtectCurrentUser(Encoding.UTF8.GetBytes(profile.ApiKey));
+            RepositoryUrl = ReadString(el, "repositoryUrl") is { Length: > 0 } url ? url : AiProtocolDefaults.DefaultRepositoryUrl,
+            EnableTools = !el.TryGetProperty("enableTools", out var et) || et.ValueKind != JsonValueKind.False
+        };
+        if (el.TryGetProperty("permissions", out var permEl) && permEl.ValueKind == JsonValueKind.Object)
+        {
+            agent.Permissions.AllowReadLocal = ReadBool(permEl, "allowReadLocal", true);
+            agent.Permissions.AllowReadGitHub = ReadBool(permEl, "allowReadGitHub", true);
+            agent.Permissions.AllowLocalWrite = ReadBool(permEl, "allowLocalWrite", false);
+            agent.Permissions.AllowGitHubWrite = ReadBool(permEl, "allowGitHubWrite", false);
+            if (ReadInt(permEl, "maxToolRounds") is int mr) agent.Permissions.MaxToolRounds = Math.Clamp(mr, 1, 20);
+        }
+        var (ghPlain, ghFail, ghCipher) = ReadProtectedSecret(el, "gitHubToken", ref failed);
+        agent.RestoreStoredGitHubToken(ghPlain, ghFail, ghCipher);
+
+        if (el.TryGetProperty("mcp", out var mcpEl) && mcpEl.ValueKind == JsonValueKind.Object)
+        {
+            agent.Mcp.Enabled = ReadBool(mcpEl, "enabled", false);
+            if (ReadInt(mcpEl, "port") is int port && port is >= 1 and <= 65535) agent.Mcp.Port = port;
+            var (tokPlain, tokFail, tokCipher) = ReadProtectedSecret(mcpEl, "authToken", ref failed);
+            agent.Mcp.RestoreStoredAuthToken(tokPlain, tokFail, tokCipher);
+        }
+        return agent;
+    }
+
+    private static void WriteAgentSettings(Utf8JsonWriter writer, AiAgentSettings agent)
+    {
+        writer.WritePropertyName("agent");
+        writer.WriteStartObject();
+        writer.WriteString("repositoryUrl", string.IsNullOrWhiteSpace(agent.RepositoryUrl) ? AiProtocolDefaults.DefaultRepositoryUrl : agent.RepositoryUrl.Trim());
+        writer.WriteBoolean("enableTools", agent.EnableTools);
+        writer.WriteString("gitHubToken", ProtectSecret(agent.GitHubToken, agent.GitHubTokenDecryptFailed, agent.PersistedGitHubTokenCipher));
+        var p = agent.Permissions ?? new AiToolPermissions();
+        writer.WritePropertyName("permissions");
+        writer.WriteStartObject();
+        writer.WriteBoolean("allowReadLocal", p.AllowReadLocal);
+        writer.WriteBoolean("allowReadGitHub", p.AllowReadGitHub);
+        writer.WriteBoolean("allowLocalWrite", p.AllowLocalWrite);
+        writer.WriteBoolean("allowGitHubWrite", p.AllowGitHubWrite);
+        writer.WriteNumber("maxToolRounds", Math.Clamp(p.MaxToolRounds, 1, 20));
+        writer.WriteEndObject();
+        var m = agent.Mcp ?? new McpServerSettings();
+        writer.WritePropertyName("mcp");
+        writer.WriteStartObject();
+        writer.WriteBoolean("enabled", m.Enabled);
+        writer.WriteNumber("port", m.Port is >= 1 and <= 65535 ? m.Port : AiProtocolDefaults.DefaultMcpPort);
+        writer.WriteString("authToken", ProtectSecret(m.AuthToken, m.AuthTokenDecryptFailed, m.PersistedAuthTokenCipher));
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
+
+    private static (string Plain, bool Failed, string? Cipher) ReadProtectedSecret(JsonElement el, string prop, ref int failed)
+    {
+        var stored = ReadString(el, prop) ?? "";
+        if (stored.StartsWith(AiProtocolDefaults.DpapiPrefix, StringComparison.Ordinal))
+        {
+            var plain = TryUnprotect(stored);
+            if (plain is null)
+            {
+                failed++;
+                return ("", true, stored);
+            }
+            return (plain, false, null);
+        }
+        return (stored, false, null);
+    }
+
+    private static string ProtectSecret(string? plain, bool decryptFailed, string? oldCipher)
+    {
+        if (!string.IsNullOrEmpty(plain))
+        {
+            var cipher = CommonUtil.ProtectCurrentUser(Encoding.UTF8.GetBytes(plain));
             return AiProtocolDefaults.DpapiPrefix + Convert.ToBase64String(cipher);
         }
-
-        if (profile.ApiKeyDecryptFailed && !string.IsNullOrEmpty(profile.PersistedApiKeyCipher))
+        if (decryptFailed && !string.IsNullOrEmpty(oldCipher))
         {
-            return profile.PersistedApiKeyCipher;
+            return oldCipher;
         }
-
         return "";
     }
+
+    private static bool ReadBool(JsonElement el, string prop, bool fallback)
+    {
+        if (!el.TryGetProperty(prop, out var v)) return fallback;
+        return v.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => fallback
+        };
+    }
+
+    private static string ProtectForDisk(AiModelProfile profile)
+        => ProtectSecret(profile.ApiKey, profile.ApiKeyDecryptFailed, profile.PersistedApiKeyCipher);
 
     private static AiApiProtocol ReadProtocol(JsonElement item)
     {

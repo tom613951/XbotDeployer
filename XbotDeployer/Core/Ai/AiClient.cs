@@ -70,6 +70,153 @@ public sealed class AiClient : IDisposable
         return SendCoreAsync(copy, messages, null, null, cancellationToken);
     }
 
+    public async Task<AiCompletionResult> SendWithToolsAsync(
+        AiModelProfile profile,
+        IReadOnlyList<AiChatMessage> initialMessages,
+        XbotToolContext toolContext,
+        IProgress<string>? onToolStatus = null,
+        IProgress<AiStreamDelta>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(initialMessages);
+        ArgumentNullException.ThrowIfNull(toolContext);
+
+        var agent = toolContext.AgentSettings ?? new AiAgentSettings();
+        if (!agent.EnableTools)
+        {
+            return await SendAsync(profile, initialMessages, progress, cancellationToken).ConfigureAwait(false);
+        }
+
+        var permittedTools = XbotToolRegistry.GetPermittedTools(agent.Permissions);
+        if (permittedTools.Count == 0)
+        {
+            return await SendAsync(profile, initialMessages, progress, cancellationToken).ConfigureAwait(false);
+        }
+
+        var conversation = new List<AiChatMessage>(initialMessages);
+        var maxRounds = Math.Clamp(agent.Permissions?.MaxToolRounds ?? 8, 1, 20);
+        var totalIn = 0;
+        var totalOut = 0;
+        var totalAll = 0;
+        var totalReason = 0;
+        var anyUsage = false;
+        var allReasoning = new StringBuilder();
+
+        for (var round = 1; round <= maxRounds; round++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await SendToolTurnAsync(profile, conversation, permittedTools, cancellationToken).ConfigureAwait(false);
+            if (result.Usage is not null)
+            {
+                anyUsage = true;
+                totalIn += result.Usage.InputTokens ?? 0;
+                totalOut += result.Usage.OutputTokens ?? 0;
+                totalAll += result.Usage.TotalTokens ?? 0;
+                totalReason += result.Usage.ReasoningTokens ?? 0;
+            }
+            if (!string.IsNullOrEmpty(result.Reasoning))
+            {
+                if (allReasoning.Length > 0) allReasoning.Append("\n\n");
+                allReasoning.Append(result.Reasoning);
+            }
+
+            if (!result.Success)
+            {
+                return result;
+            }
+
+            if (result.ToolCalls.Count == 0)
+            {
+                var finalUsage = anyUsage ? new AiUsage
+                {
+                    InputTokens = totalIn > 0 ? totalIn : null,
+                    OutputTokens = totalOut > 0 ? totalOut : null,
+                    TotalTokens = totalAll > 0 ? totalAll : (totalIn + totalOut > 0 ? totalIn + totalOut : null),
+                    ReasoningTokens = totalReason > 0 ? totalReason : null
+                } : result.Usage;
+                var finalRes = new AiCompletionResult
+                {
+                    Success = true,
+                    Text = result.Text,
+                    Reasoning = allReasoning.ToString(),
+                    Refusal = result.Refusal,
+                    FinishReason = result.FinishReason,
+                    Status = result.Status,
+                    Incomplete = result.Incomplete,
+                    Usage = finalUsage,
+                    HttpStatus = result.HttpStatus
+                };
+                await ReportAsync(AiProtocolCodec.DeltasFromResult(finalRes), progress, null).ConfigureAwait(false);
+                return finalRes;
+            }
+
+            conversation.Add(new AiChatMessage
+            {
+                Role = AiChatRole.Assistant,
+                Content = result.Text,
+                ToolCalls = result.ToolCalls
+            });
+
+            foreach (var call in result.ToolCalls)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                onToolStatus?.Report($"[工具 {round}/{maxRounds}] 正在调用 {call.Name}...");
+                var execRes = await XbotToolExecutor.ExecuteAsync(call.Name, call.ArgumentsJson, toolContext, cancellationToken).ConfigureAwait(false);
+                onToolStatus?.Report($"[工具 {round}/{maxRounds}] {call.Name} -> {(execRes.IsError ? "拒绝/失败" : "完成")}");
+                conversation.Add(new AiChatMessage
+                {
+                    Role = AiChatRole.Tool,
+                    ToolCallId = call.Id,
+                    ToolName = call.Name,
+                    Content = execRes.IsError ? "[ERROR] " + execRes.Text : execRes.Text
+                });
+            }
+        }
+
+        return AiCompletionResult.Fail($"工具调用达到最大轮次上限 ({maxRounds})，未能完成最终回复。");
+    }
+
+    private async Task<AiCompletionResult> SendToolTurnAsync(
+        AiModelProfile profile,
+        IReadOnlyList<AiChatMessage> messages,
+        IReadOnlyList<XbotToolDefinition> tools,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var seconds = profile.TimeoutSeconds <= 0 ? AiProtocolDefaults.DefaultTimeoutSeconds : Math.Clamp(profile.TimeoutSeconds, 5, 600);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
+        var token = timeout.Token;
+        try
+        {
+            var built = AiProtocolCodec.BuildRequest(profile, messages, stream: false, tools: tools);
+            using var request = CreateRequest(built);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+            var body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = AiProtocolCodec.ParseErrorResponse(profile.Protocol, status, body);
+                return AiCompletionResult.FromError(err);
+            }
+            return AiProtocolCodec.ParseNonStreamingResponse(profile.Protocol, status, body);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return AiCompletionResult.Fail("请求超时。");
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or HttpRequestException or IOException)
+        {
+            var secrets = string.IsNullOrEmpty(profile.ApiKey) ? null : new[] { profile.ApiKey };
+            return AiCompletionResult.Fail(LogSanitizer.Sanitize(ex.Message, secrets));
+        }
+    }
+
     public async Task<AiModelListResult> FetchModelsAsync(AiModelProfile profile, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

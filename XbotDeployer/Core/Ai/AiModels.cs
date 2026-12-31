@@ -20,6 +20,7 @@ public static class AiChatRole
     public const string Developer = "developer";
     public const string User = "user";
     public const string Assistant = "assistant";
+    public const string Tool = "tool";
 }
 
 public static class AiSkillScope
@@ -38,6 +39,8 @@ public static class AiProtocolDefaults
     public const int MinResponsesMaxOutputTokens = 16;
     public const int DefaultTimeoutSeconds = 120;
     public const string DpapiPrefix = "dpapi:";
+    public const string DefaultRepositoryUrl = "https://github.com/tom613951/XbotDeployer";
+    public const int DefaultMcpPort = 47890;
 }
 
 public enum AiDeltaKind
@@ -67,6 +70,17 @@ public sealed class AiChatMessage
 
     public string Role { get; set; } = AiChatRole.User;
     public string Content { get; set; } = "";
+    public IReadOnlyList<AiToolCall>? ToolCalls { get; set; }
+    public string? ToolCallId { get; set; }
+    public string? ToolName { get; set; }
+}
+
+public sealed class AiToolCall
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string ArgumentsJson { get; init; } = "{}";
+    public string? ThoughtSignature { get; init; }
 }
 
 public readonly record struct AiHeader(string Name, string Value);
@@ -126,6 +140,7 @@ public sealed class AiCompletionResult
     public string? Status { get; init; }
     public bool Retryable { get; init; }
     public AiProtocolError? Error { get; init; }
+    public IReadOnlyList<AiToolCall> ToolCalls { get; init; } = [];
 
     public static AiCompletionResult Fail(string message, int? httpStatus = null, bool retryable = false)
     {
@@ -352,6 +367,7 @@ public sealed class AiConfigData
     public int SchemaVersion { get; set; } = 1;
     public string? ActiveProfileId { get; set; }
     public List<AiModelProfile> Profiles { get; set; } = new();
+    public AiAgentSettings Agent { get; set; } = new();
 
     public AiModelProfile? ActiveProfile
     {
@@ -364,6 +380,112 @@ public sealed class AiConfigData
             }
             return null;
         }
+    }
+}
+
+public sealed class AiToolPermissions
+{
+    public bool AllowReadLocal { get; set; } = true;
+    public bool AllowReadGitHub { get; set; } = true;
+    public bool AllowLocalWrite { get; set; } = false;
+    public bool AllowGitHubWrite { get; set; } = false;
+    public int MaxToolRounds { get; set; } = 8;
+
+    public AiToolPermissions Clone() => new()
+    {
+        AllowReadLocal = AllowReadLocal,
+        AllowReadGitHub = AllowReadGitHub,
+        AllowLocalWrite = AllowLocalWrite,
+        AllowGitHubWrite = AllowGitHubWrite,
+        MaxToolRounds = MaxToolRounds
+    };
+}
+
+public sealed class McpServerSettings
+{
+    private string _authToken = "";
+
+    public bool Enabled { get; set; } = false;
+    public int Port { get; set; } = AiProtocolDefaults.DefaultMcpPort;
+    public bool AuthTokenDecryptFailed { get; private set; }
+    public string? PersistedAuthTokenCipher { get; private set; }
+
+    public string AuthToken
+    {
+        get => _authToken;
+        set
+        {
+            _authToken = value ?? "";
+            if (_authToken.Length > 0)
+            {
+                AuthTokenDecryptFailed = false;
+                PersistedAuthTokenCipher = null;
+            }
+        }
+    }
+
+    internal void RestoreStoredAuthToken(string plain, bool decryptFailed, string? cipher)
+    {
+        _authToken = plain ?? "";
+        AuthTokenDecryptFailed = decryptFailed;
+        PersistedAuthTokenCipher = cipher;
+    }
+
+    public McpServerSettings Clone()
+    {
+        var copy = new McpServerSettings
+        {
+            Enabled = Enabled,
+            Port = Port
+        };
+        copy.RestoreStoredAuthToken(_authToken, AuthTokenDecryptFailed, PersistedAuthTokenCipher);
+        return copy;
+    }
+}
+
+public sealed class AiAgentSettings
+{
+    private string _gitHubToken = "";
+
+    public string RepositoryUrl { get; set; } = AiProtocolDefaults.DefaultRepositoryUrl;
+    public bool EnableTools { get; set; } = true;
+    public AiToolPermissions Permissions { get; set; } = new();
+    public McpServerSettings Mcp { get; set; } = new();
+    public bool GitHubTokenDecryptFailed { get; private set; }
+    public string? PersistedGitHubTokenCipher { get; private set; }
+
+    public string GitHubToken
+    {
+        get => _gitHubToken;
+        set
+        {
+            _gitHubToken = value ?? "";
+            if (_gitHubToken.Length > 0)
+            {
+                GitHubTokenDecryptFailed = false;
+                PersistedGitHubTokenCipher = null;
+            }
+        }
+    }
+
+    internal void RestoreStoredGitHubToken(string plain, bool decryptFailed, string? cipher)
+    {
+        _gitHubToken = plain ?? "";
+        GitHubTokenDecryptFailed = decryptFailed;
+        PersistedGitHubTokenCipher = cipher;
+    }
+
+    public AiAgentSettings Clone()
+    {
+        var copy = new AiAgentSettings
+        {
+            RepositoryUrl = RepositoryUrl,
+            EnableTools = EnableTools,
+            Permissions = (Permissions ?? new AiToolPermissions()).Clone(),
+            Mcp = (Mcp ?? new McpServerSettings()).Clone()
+        };
+        copy.RestoreStoredGitHubToken(_gitHubToken, GitHubTokenDecryptFailed, PersistedGitHubTokenCipher);
+        return copy;
     }
 }
 

@@ -16,7 +16,7 @@ public static class EnvShareConstants
     public const string GlobalHookPyName = "_shadowbot_shared_hook.py";
     public const string GlobalHookPthName = "zzz_shadowbot_shared_hook.pth";
     public const string GlobalHookPthContent = "import _shadowbot_shared_hook\n";
-    public const string GlobalHookMarker = "SHADOWBOT_ENV_SHARE_GLOBAL_HOOK_V1_1";
+    public const string GlobalHookMarker = "SHADOWBOT_ENV_SHARE_GLOBAL_HOOK_V1_2";
     public const string ScheduledTaskName = "ShadowBotEnvShareSync";
     public const string DefaultLogonDelay = "PT30S";
     public const int NtfsMaxLinksPerInode = 1000;
@@ -89,6 +89,7 @@ public static class EnvShareConstants
         ("colorama", "colorama"),
         ("click", "click"),
         ("six", "six"),
+        ("dateutil", "python-dateutil"),
     };
 }
 
@@ -201,7 +202,8 @@ public sealed record AppVerifyResult(
     bool Xbot204Ok, bool PipOk, string? PipVersion, int InstalledPackageCount,
     IReadOnlyList<string> MissingDependencies, IReadOnlyList<string> VersionMismatches,
     IReadOnlyList<DeepImportResult> ImportResults,
-    IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings,
+    bool? BareEngineOk = null);
 
 public sealed record EnvVerifyReport(
     bool AllPassed, GlobalHookStatus HookStatus,

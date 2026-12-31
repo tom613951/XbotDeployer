@@ -98,7 +98,8 @@ public static class DiagnosticContextCollector
         ArgumentNullException.ThrowIfNull(context);
         var secrets = CopySecrets(explicitSecrets);
         var system = new StringBuilder();
-        system.AppendLine("你是 XbotDeployer 的本地排障助手。只根据下面的 Skills 和用户给出的已脱敏上下文回答。");
+        system.AppendLine("你是 XbotDeployer 的本地排障助手。根据下面的 Skills、已脱敏上下文及（如已启用）可用工具的结果回答。");
+        system.AppendLine("涉及本地修改或 GitHub 写操作时，必须尊重权限策略与用户确认；权限被拒或未调用成功时不得声称已完成。");
         system.AppendLine("禁止编造未出现的路径、端口、账号、密钥或「已经修好」的结果。密钥一律写成已脱敏。");
         system.AppendLine("输出必须使用这五个标题：根因判断、关键证据、分层排查步骤、立即修复方案、预防建议。");
         if (selectedSkills is not null)
